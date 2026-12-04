@@ -4178,3 +4178,68 @@ body.filter-panel-open {
 .words-course-session-group .filter-group {
   margin: 8px 0 0;
 }
+.em-skip-action-stack {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.em-hide-test-word-btn {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #DDD6FE;
+  border-radius: 12px;
+  background: #F5F0FF;
+  color: #6D28D9;
+  box-shadow: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.em-hide-test-word-btn:active { transform: scale(.98); background: #EDE5FF; }
+.em-correct-actions .em-skip-action-stack .em-action-btn {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 7px;
+  white-space: normal;
+  line-height: 1.2;
+  font-size: 12px;
+}
+.whoami-result-actions .em-skip-action-stack { min-width: 0; }
+.whoami-result-actions .em-skip-action-stack .game-btn {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 6px;
+  white-space: normal;
+  line-height: 1.2;
+  font-size: 11px;
+}
+.em-overlay-actions .em-hide-test-word-btn { padding: 12px 14px; font-size: 14px; }
+
+.hidden-test-words-list { display: block; }
+.hidden-test-words-empty { padding: 16px; color: var(--muted); font-size: 13px; font-weight: 700; }
+.hidden-test-word-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.hidden-test-word-row:last-child { border-bottom: 0; }
+.hidden-test-word-name { min-width: 0; color: var(--ink); font-size: 14px; font-weight: 800; overflow-wrap: anywhere; }
+.hidden-test-word-restore {
+  flex: none;
+  padding: 8px 11px;
+  border: 1px solid #DDD6FE;
+  border-radius: 999px;
+  background: #F5F0FF;
+  color: #6D28D9;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.hidden-test-word-restore:active { transform: scale(.97); background: #EDE5FF; }
