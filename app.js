@@ -528,6 +528,26 @@ function isWordHiddenFromTests(wordOrKey) {
 }
 window.isWordHiddenFromTests = isWordHiddenFromTests;
 
+function updateWordTestVisibilityButtons(wordOrKey) {
+  const raw = wordOrKey && typeof wordOrKey === "object"
+    ? (wordOrKey.key || wordOrKey.word || "")
+    : wordOrKey;
+  const key = normalizeKey(raw);
+  if (!key) return;
+  const word = words.find(item => item.key === key);
+  const name = String(word?.word || raw || key);
+  const hidden = isWordHiddenFromTests(key);
+  const label = hidden ? `Show ${name} in tests` : `Hide ${name} from all tests`;
+  document.querySelectorAll(".word-card-hide-test-btn").forEach(button => {
+    if (normalizeKey(button.dataset.wordKey) !== key) return;
+    button.classList.toggle("is-hidden", hidden);
+    button.textContent = hidden ? "Show in tests" : "Hide from tests";
+    button.setAttribute("aria-pressed", hidden ? "true" : "false");
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  });
+}
+
 function renderHiddenTestWordsSettings() {
   const list = document.getElementById("hiddenTestWordsList");
   if (!list) return;
@@ -562,6 +582,7 @@ function restoreWordToTests(wordKey) {
     toast("Could not save this change");
     return false;
   }
+  updateWordTestVisibilityButtons(key);
   renderHiddenTestWordsSettings();
   toast("Word restored to tests");
   return true;
@@ -1761,6 +1782,15 @@ function spellingQuestionLabelHtml(w, q, entry) {
 
 function dotFillCss(p) { return p == null ? 0 : Math.max(0, Math.min(100, p)); }
 
+function wordTestVisibilityButtonHtml(w) {
+  const hidden = isWordHiddenFromTests(w);
+  const action = hidden ? "Show in tests" : "Hide from tests";
+  const label = hidden
+    ? `Show ${String(w?.word || "this word")} in tests`
+    : `Hide ${String(w?.word || "this word")} from all tests`;
+  return `<button class="word-card-hide-test-btn${hidden ? " is-hidden" : ""}" type="button" data-word-key="${escapeHtml(w.key)}" aria-pressed="${hidden ? "true" : "false"}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${action}</button>`;
+}
+
 function wordCardCompactHtml(w) {
   const r = progress[w.key] || defaultProgress();
   const m = pct(r.matching.correct, r.matching.attempts);
@@ -1772,6 +1802,7 @@ function wordCardCompactHtml(w) {
     <div>
       <div class="w">${escapeHtml(w.word)}</div>
       ${gramChipsHtml(w, 1)}
+      ${wordTestVisibilityButtonHtml(w)}
     </div>
     <div class="dots">
       <span class="dot m" style="--f:${dotFillCss(m)}%"><i style="display:block;height:100%;width:${dotFillCss(m)}%;background:var(--pink);border-radius:999px"></i></span>
@@ -1796,6 +1827,7 @@ function wordCardListHtml(w, color) {
       ${pron ? (w.vtc ? vtcPronunciationHtml(pron) : `<div class="pron">${escapeHtml(pron)}</div>`) : ""}
       <div class="meta">${gramChipsHtml(w, 2)}</div>
       <div class="def">${escapeHtml(def)}</div>
+      ${wordTestVisibilityButtonHtml(w)}
     </div>
     <div class="right">
       <button class="speaker-btn" data-key="${escapeHtml(w.key)}" title="Fetch and play pronunciation">🔊</button>
@@ -2925,6 +2957,7 @@ function hideWordFromTests(wordOrKey) {
     }
   }
 
+  updateWordTestVisibilityButtons(key);
   if (document.querySelector('[data-page="settings"].active')) renderHiddenTestWordsSettings();
   toast("Word hidden from all tests");
   return true;
@@ -5000,6 +5033,16 @@ function finalBindWordCardOpenAndSwipe() {
       e.preventDefault();
       e.stopPropagation();
       swiped = false;
+      return;
+    }
+    const hideButton = e.target.closest(".word-card-hide-test-btn");
+    if (hideButton) {
+      e.preventDefault();
+      e.stopPropagation();
+      const key = hideButton.dataset.wordKey || "";
+      const word = words.find(item => item.key === key);
+      if (isWordHiddenFromTests(key)) restoreWordToTests(key);
+      else hideWordFromTests(word || key);
       return;
     }
     const interactive = e.target.closest("button, input, textarea, select, a");

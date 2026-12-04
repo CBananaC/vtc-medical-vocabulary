@@ -1,4 +1,4 @@
-const CACHE_NAME = "ielts-vocab-pwa-v68-20261117-hide-tests-v1";
+const CACHE_NAME = "ielts-vocab-pwa-v69-20261204-hide-vocab-tests-v1";
 const VOCABULARY_MANIFEST_PATH = "/data/vocabulary-manifest.json";
 
 const APP_SHELL = [
@@ -10,8 +10,8 @@ const APP_SHELL = [
   "/apple-touch-icon.png",
   "/icon-192.png",
   "/icon-512.png",
-  "/app.js?v=20261117-hide-tests-v1",
-  "/styles.css?v=20261117-hide-tests-v1"
+  "/app.js?v=20261204-hide-vocab-tests-v1",
+  "/styles.css?v=20261204-hide-vocab-tests-v1"
 ];
 
 function manifestDatasetPaths(manifest) {

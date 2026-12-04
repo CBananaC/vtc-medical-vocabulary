@@ -4243,3 +4243,33 @@ body.filter-panel-open {
   cursor: pointer;
 }
 .hidden-test-word-restore:active { transform: scale(.97); background: #EDE5FF; }
+
+
+/* Hide or restore a word from every future practice test from its vocabulary card. */
+.word-card .word-card-hide-test-btn,
+.word-row .word-card-hide-test-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid #DDD6FE;
+  border-radius: 999px;
+  background: #F5F0FF;
+  color: #6D28D9;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.word-card .word-card-hide-test-btn { margin-top: 6px; align-self: flex-start; }
+.word-row .word-card-hide-test-btn { margin-top: 8px; font-size: 11px; }
+.word-card-hide-test-btn.is-hidden {
+  border-color: #FED7AA;
+  background: #FFF7ED;
+  color: #9A3412;
+}
+.word-card-hide-test-btn:active { transform: scale(.97); }
+.word-card-hide-test-btn:focus-visible { outline: 2px solid #8B5CF6; outline-offset: 2px; }
