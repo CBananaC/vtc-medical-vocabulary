@@ -12,7 +12,8 @@
       "L6": "Lecture 6",
       "W1": "Workshop 1",
       "W2": "Workshop 2",
-      "T1": "Tutorial 1"
+      "T1": "Tutorial 1",
+      "L9": "Lecture 9"
     }
   },
   "datasets": [
@@ -188,6 +189,15 @@
       "session_type": "Lecture",
       "session_number": 4,
       "display": "HHS4185 · Common Rehab · Lecture 4"
+    },
+    {
+      "path": "data/HHS4185/Common-Rehab/L9.json",
+      "course_code": "HHS4185",
+      "course_short_title": "Common Rehab",
+      "session_code": "L9",
+      "session_type": "Lecture",
+      "session_number": 9,
+      "display": "HHS4185 · Common Rehab · Lecture 9"
     }
   ]
 }
