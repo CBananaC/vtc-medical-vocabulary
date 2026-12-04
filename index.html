@@ -15,7 +15,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-<link rel="stylesheet" href="/styles.css?v=20261015-session-part-v2">
+<link rel="stylesheet" href="/styles.css?v=20261117-hide-tests-v1">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -99,6 +99,11 @@
               <button type="button" id="zhModeOnBtn"   onclick="setChineseTranslationModeFromUser('on')">On</button>
             </div>
           </div>
+        </div>
+
+        <div class="settings-group-label">Words hidden from tests</div>
+        <div class="settings-group" id="hiddenTestWordsGroup">
+          <div id="hiddenTestWordsList" class="hidden-test-words-list"></div>
         </div>
 
         <div class="settings-group-label">Data</div>
@@ -200,6 +205,6 @@
   </nav>
 </div>
 
-<script src="/app.js?v=20261015-session-part-v2"></script>
+<script src="/app.js?v=20261117-hide-tests-v1"></script>
 </body>
 </html>
