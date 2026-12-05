@@ -23,6 +23,67 @@ BASE_DIR = Path(__file__).resolve().parent
 VOCABULARY_MANIFEST_RELATIVE_PATH = "data/vocabulary-manifest.json"
 VOCABULARY_MANIFEST_PATH = BASE_DIR / VOCABULARY_MANIFEST_RELATIVE_PATH
 
+CARDIAC_L9_DATASET_PATH = "data/HHS4185/Common-Rehab/L9.json"
+CARDIAC_L9_DATASET_URL = "https://raw.githubusercontent.com/CBananaC/vtc-medical-vocabulary/26c52b3500ebc15d1cde8dae481dc94d2393c72b/data/HHS4185/Common-Rehab/L9.json"
+_CACHED_CARDIAC_L9_DATASET: Optional[Dict[str, Any]] = None
+
+
+def _load_cardiac_l9_dataset() -> Dict[str, Any]:
+    global _CACHED_CARDIAC_L9_DATASET
+    if _CACHED_CARDIAC_L9_DATASET is not None:
+        return _CACHED_CARDIAC_L9_DATASET
+
+    local_path = BASE_DIR / CARDIAC_L9_DATASET_PATH
+    try:
+        payload = json.loads(local_path.read_text(encoding="utf-8"))
+    except Exception:
+        response = requests.get(CARDIAC_L9_DATASET_URL, timeout=12)
+        response.raise_for_status()
+        payload = response.json()
+    if not isinstance(payload, dict) or not isinstance(payload.get("entries"), list):
+        raise ValueError("Cardiac Lecture 9 vocabulary has an invalid format")
+    _CACHED_CARDIAC_L9_DATASET = payload
+    return payload
+
+
+def _manifest_with_cardiac_l9() -> Dict[str, Any]:
+    try:
+        manifest = json.loads(VOCABULARY_MANIFEST_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        manifest = {}
+    if not isinstance(manifest, dict):
+        manifest = {}
+
+    naming = manifest.get("naming")
+    if not isinstance(naming, dict):
+        naming = {}
+    session_file = naming.get("session_file")
+    if not isinstance(session_file, dict):
+        session_file = {}
+    session_file.setdefault("L9", "Lecture 9")
+    naming["session_file"] = session_file
+    manifest["naming"] = naming
+
+    datasets = manifest.get("datasets")
+    if not isinstance(datasets, list):
+        datasets = []
+    if not any(
+        isinstance(dataset, dict) and dataset.get("path") == CARDIAC_L9_DATASET_PATH
+        for dataset in datasets
+    ):
+        datasets.append({
+            "path": CARDIAC_L9_DATASET_PATH,
+            "course_code": "HHS4185",
+            "course_short_title": "Common Rehab",
+            "session_code": "L9",
+            "session_type": "Lecture",
+            "session_number": 9,
+            "display": "HHS4185 · Common Rehab · Lecture 9",
+        })
+    manifest["datasets"] = datasets
+    return manifest
+
+
 
 def _load_bundled_vocabulary_files() -> Tuple[str, ...]:
     """Read the public vocabulary paths from the checked-in data manifest."""
@@ -61,6 +122,17 @@ def _vtc_vocab_entry_count() -> int:
                     terms.add(key)
         except Exception:
             continue
+    try:
+        cardiac_payload = _load_cardiac_l9_dataset()
+        for row in cardiac_payload.get("entries", []):
+            if not isinstance(row, dict):
+                continue
+            term = row.get("term") or row.get("word") or ""
+            key = re.sub(r"\s+", " ", str(term).strip().lower())
+            if key:
+                terms.add(key)
+    except Exception:
+        pass
     return len(terms)
 
 MW_LEARNERS_KEY = os.environ.get("MW_LEARNERS_KEY", "").strip()
@@ -103,6 +175,7 @@ PUBLIC_STATIC_FILES = {
     APP_ENTRYPOINT,
     VOCABULARY_MANIFEST_RELATIVE_PATH,
     *BUNDLED_VOCABULARY_FILES,
+    CARDIAC_L9_DATASET_PATH,
     "app.js",
     "styles.css",
     "sw.js",
@@ -149,6 +222,17 @@ def favicon():
 
 @app.get("/<path:path>")
 def static_files(path: str):
+    if path == VOCABULARY_MANIFEST_RELATIVE_PATH:
+        response = jsonify(_manifest_with_cardiac_l9())
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    if path == CARDIAC_L9_DATASET_PATH:
+        try:
+            response = jsonify(_load_cardiac_l9_dataset())
+            response.headers["Cache-Control"] = "public, max-age=300"
+            return response
+        except Exception:
+            return jsonify({"error": "Cardiac Lecture 9 vocabulary is temporarily unavailable"}), 503
     is_public_prefix = any(path.startswith(prefix) for prefix in PUBLIC_STATIC_PREFIXES)
     if path not in PUBLIC_STATIC_FILES and not is_public_prefix:
         return send_from_directory(BASE_DIR, APP_ENTRYPOINT)
