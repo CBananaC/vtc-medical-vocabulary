@@ -1,4 +1,4 @@
-const CACHE_NAME = "ielts-vocab-pwa-v74-20261205-cardio-l9-v5";
+const CACHE_NAME = "ielts-vocab-pwa-v75-20261205-cardio-l9-v6";
 const VOCABULARY_MANIFEST_PATH = "/data/vocabulary-manifest.json";
 
 const APP_SHELL = [
@@ -10,8 +10,8 @@ const APP_SHELL = [
   "/apple-touch-icon.png",
   "/icon-192.png",
   "/icon-512.png",
-  "/app.js?v=20261205-cardio-l9-v5",
-  "/styles.css?v=20261205-cardio-l9-v5"
+  "/app.js?v=20261205-cardio-l9-v6",
+  "/styles.css?v=20261205-cardio-l9-v6"
 ];
 
 function manifestDatasetPaths(manifest) {

@@ -122,17 +122,6 @@ def _vtc_vocab_entry_count() -> int:
                     terms.add(key)
         except Exception:
             continue
-    try:
-        cardiac_payload = _load_cardiac_l9_dataset()
-        for row in cardiac_payload.get("entries", []):
-            if not isinstance(row, dict):
-                continue
-            term = row.get("term") or row.get("word") or ""
-            key = re.sub(r"\s+", " ", str(term).strip().lower())
-            if key:
-                terms.add(key)
-    except Exception:
-        pass
     return len(terms)
 
 MW_LEARNERS_KEY = os.environ.get("MW_LEARNERS_KEY", "").strip()
