@@ -1,4 +1,4 @@
-const CACHE_NAME = "ielts-vocab-pwa-v80-20261210-ot-l8-v2";
+const CACHE_NAME = "ielts-vocab-pwa-v81-20261210-ot-l8-v3";
 const VOCABULARY_MANIFEST_PATH = "/data/vocabulary-manifest.json";
 
 const APP_SHELL = [
@@ -10,10 +10,11 @@ const APP_SHELL = [
   "/apple-touch-icon.png",
   "/icon-192.png",
   "/icon-512.png",
-  "/ot-l8-fallback.js?v=20261210-ot-l8-v2",
-  "/l9-taxonomy-fix.js?v=20261210-ot-l8-v2",
-  "/app.js?v=20261210-ot-l8-v2",
-  "/styles.css?v=20261210-ot-l8-v2"
+  "/ot-l8-fallback.js?v=20261210-ot-l8-v3",
+  "/ot-l8-target-conditions.js?v=20261210-ot-l8-v3",
+  "/l9-taxonomy-fix.js?v=20261210-ot-l8-v3",
+  "/app.js?v=20261210-ot-l8-v3",
+  "/styles.css?v=20261210-ot-l8-v3"
 ];
 
 function manifestDatasetPaths(manifest) {

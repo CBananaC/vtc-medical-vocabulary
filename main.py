@@ -106,6 +106,7 @@ PUBLIC_STATIC_FILES = {
     "app.js",
     "l9-taxonomy-fix.js",
     "ot-l8-fallback.js",
+    "ot-l8-target-conditions.js",
     "styles.css",
     "sw.js",
     "manifest.webmanifest",

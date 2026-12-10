@@ -562,8 +562,9 @@
     {
       "term": "Static splint",
       "pronunciation": "",
-      "english_definition": "A fixed splint used to immobilize, protect or position a joint or body part.",
-      "traditional_chinese_definition": "靜態夾板；用於固定、保護或定位關節或身體部位的固定式夾板。",
+      "english_definition": "Target condition: Joint or soft-tissue injury requiring immobilization. A fixed splint used to immobilize, protect or position a joint or body part.",
+      "traditional_chinese_definition": "目標情況：需要固定的關節或軟組織損傷。靜態夾板；用於固定、保護或定位關節或身體部位的固定式夾板。",
+      "target_condition": "Joint or soft-tissue injury requiring immobilization",
       "context": "Part 6 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "6. General splint types",
       "parts": [
@@ -573,8 +574,9 @@
     {
       "term": "Dynamic splint",
       "pronunciation": "",
-      "english_definition": "A splint that uses springs, elastic bands or hinges to permit or assist controlled movement.",
-      "traditional_chinese_definition": "動態夾板；利用彈簧、橡筋或鉸鏈容許或協助受控活動的夾板。",
+      "english_definition": "Target condition: Tendon injury, including tendon laceration or rupture. A splint that uses springs, elastic bands or hinges to permit or assist controlled movement.",
+      "traditional_chinese_definition": "目標情況：肌腱撕裂或斷裂等肌腱損傷。動態夾板；利用彈簧、橡筋或鉸鏈容許或協助受控活動的夾板。",
+      "target_condition": "Tendon injury, including tendon laceration or rupture",
       "context": "Part 6 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "6. General splint types",
       "parts": [
@@ -584,8 +586,9 @@
     {
       "term": "Serial static splint",
       "pronunciation": "",
-      "english_definition": "A static splint that is remoulded or adjusted progressively as tissue length or joint range changes.",
-      "traditional_chinese_definition": "連續靜態夾板；隨組織長度或關節活動幅度改變而逐步重塑或調整的靜態夾板。",
+      "english_definition": "Target condition: Contracture after prolonged immobility. A static splint that is remoulded or adjusted progressively as tissue length or joint range changes.",
+      "traditional_chinese_definition": "目標情況：長期不活動引起的攣縮。連續靜態夾板；隨組織長度或關節活動幅度改變而逐步重塑或調整的靜態夾板。",
+      "target_condition": "Contracture after prolonged immobility",
       "context": "Part 6 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "6. General splint types",
       "parts": [
@@ -595,8 +598,9 @@
     {
       "term": "Volar wrist-hand splint",
       "pronunciation": "",
-      "english_definition": "A palm-side wrist-hand splint used to support the wrist and hand in a therapeutic position.",
-      "traditional_chinese_definition": "掌側腕手夾板；置於掌側，把腕和手承托於治療位置的夾板。",
+      "english_definition": "Target condition: Stroke. A palm-side wrist-hand splint used to support the wrist and hand in a therapeutic position.",
+      "traditional_chinese_definition": "目標情況：中風。掌側腕手夾板；置於掌側，把腕和手承托於治療位置的夾板。",
+      "target_condition": "Stroke",
       "context": "Part 7 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "7. Neurological splints and orthoses",
       "parts": [
@@ -606,8 +610,9 @@
     {
       "term": "Finger extension splint",
       "pronunciation": "",
-      "english_definition": "A splint used to support or maintain finger extension.",
-      "traditional_chinese_definition": "手指伸展夾板；用於承托或維持手指伸直的夾板。",
+      "english_definition": "Target condition: Stroke with finger-flexor spasticity. A splint used to support or maintain finger extension.",
+      "traditional_chinese_definition": "目標情況：中風伴手指屈肌痙攣。手指伸展夾板；用於承托或維持手指伸直的夾板。",
+      "target_condition": "Stroke with finger-flexor spasticity",
       "context": "Part 7 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "7. Neurological splints and orthoses",
       "parts": [
@@ -617,8 +622,9 @@
     {
       "term": "Night splint",
       "pronunciation": "",
-      "english_definition": "A splint worn during sleep to maintain prolonged positioning or tissue length.",
-      "traditional_chinese_definition": "夜間夾板；睡眠時佩戴，以長時間維持姿勢或組織長度的夾板。",
+      "english_definition": "Target condition: Contracture after prolonged immobility. A splint worn during sleep to maintain prolonged positioning or tissue length.",
+      "traditional_chinese_definition": "目標情況：長期不活動引起的攣縮。夜間夾板；睡眠時佩戴，以長時間維持姿勢或組織長度的夾板。",
+      "target_condition": "Contracture after prolonged immobility",
       "context": "Part 7 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "7. Neurological splints and orthoses",
       "parts": [
@@ -628,8 +634,9 @@
     {
       "term": "Ankle-foot orthosis (AFO)",
       "pronunciation": "",
-      "english_definition": "An orthosis that supports the ankle and foot and may control excessive plantarflexion.",
-      "traditional_chinese_definition": "踝足矯形器；承托踝關節和足部，並可控制過度蹠屈的矯形器。",
+      "english_definition": "Target condition: Cerebral palsy with excessive plantarflexion. An orthosis that supports the ankle and foot and may control excessive plantarflexion.",
+      "traditional_chinese_definition": "目標情況：腦性麻痺伴過度蹠屈。踝足矯形器；承托踝關節和足部，並可控制過度蹠屈的矯形器。",
+      "target_condition": "Cerebral palsy with excessive plantarflexion",
       "context": "Part 7 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "7. Neurological splints and orthoses",
       "parts": [
@@ -639,8 +646,9 @@
     {
       "term": "Hand splint",
       "pronunciation": "",
-      "english_definition": "A general splint used to support hand alignment or function.",
-      "traditional_chinese_definition": "手部夾板；用於承托手部排列或功能的一般夾板。",
+      "english_definition": "Target condition: Cerebral palsy with impaired motor control. A general splint used to support hand alignment or function.",
+      "traditional_chinese_definition": "目標情況：腦性麻痺伴運動控制受損。手部夾板；用於承托手部排列或功能的一般夾板。",
+      "target_condition": "Cerebral palsy with impaired motor control",
       "context": "Part 7 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "7. Neurological splints and orthoses",
       "parts": [
@@ -650,8 +658,9 @@
     {
       "term": "Thumb spica splint",
       "pronunciation": "",
-      "english_definition": "A splint that immobilizes the thumb and wrist region, commonly for scaphoid injury.",
-      "traditional_chinese_definition": "拇指人字形夾板；固定拇指和腕部區域的夾板，常用於舟骨損傷。",
+      "english_definition": "Target condition: Scaphoid fracture. A splint that immobilizes the thumb and wrist region, commonly for scaphoid injury.",
+      "traditional_chinese_definition": "目標情況：舟骨骨折。拇指人字形夾板；固定拇指和腕部區域的夾板，常用於舟骨損傷。",
+      "target_condition": "Scaphoid fracture",
       "context": "Part 8 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "8. Orthopaedic splints",
       "parts": [
@@ -661,8 +670,9 @@
     {
       "term": "Sugar-tong splint",
       "pronunciation": "",
-      "english_definition": "A U-shaped forearm splint that restricts wrist and forearm movement.",
-      "traditional_chinese_definition": "糖鉗式夾板；限制手腕和前臂活動的 U 形前臂夾板。",
+      "english_definition": "Target condition: Distal radius fracture. A U-shaped forearm splint that restricts wrist and forearm movement.",
+      "traditional_chinese_definition": "目標情況：橈骨遠端骨折。糖鉗式夾板；限制手腕和前臂活動的 U 形前臂夾板。",
+      "target_condition": "Distal radius fracture",
       "context": "Part 8 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "8. Orthopaedic splints",
       "parts": [
@@ -672,8 +682,9 @@
     {
       "term": "Coaptation splint",
       "pronunciation": "",
-      "english_definition": "A splint wrapped around the upper arm to stabilize a humeral fracture.",
-      "traditional_chinese_definition": "合攏式夾板；環繞上臂以穩定肱骨骨折的夾板。",
+      "english_definition": "Target condition: Humeral fracture. A splint wrapped around the upper arm to stabilize a humeral fracture.",
+      "traditional_chinese_definition": "目標情況：肱骨骨折。合攏式夾板；環繞上臂以穩定肱骨骨折的夾板。",
+      "target_condition": "Humeral fracture",
       "context": "Part 8 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "8. Orthopaedic splints",
       "parts": [
@@ -683,8 +694,9 @@
     {
       "term": "Resting hand splint",
       "pronunciation": "",
-      "english_definition": "A splint that positions the wrist and hand at rest to maintain alignment and reduce stress.",
-      "traditional_chinese_definition": "休息手夾板；在休息時定位腕手，以維持排列和減少壓力的夾板。",
+      "english_definition": "Target condition: Rheumatoid arthritis. A splint that positions the wrist and hand at rest to maintain alignment and reduce stress.",
+      "traditional_chinese_definition": "目標情況：類風濕關節炎。休息手夾板；在休息時定位腕手，以維持排列和減少壓力的夾板。",
+      "target_condition": "Rheumatoid arthritis",
       "context": "Part 9 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "9. Rheumatological and functional splints",
       "parts": [
@@ -694,8 +706,9 @@
     {
       "term": "Three-point pressure splint",
       "pronunciation": "",
-      "english_definition": "A corrective splint that applies three forces to influence joint alignment.",
-      "traditional_chinese_definition": "三點壓力夾板；以三個作用力改善關節排列的矯正夾板。",
+      "english_definition": "Target condition: Boutonnière deformity. A corrective splint that applies three forces to influence joint alignment.",
+      "traditional_chinese_definition": "目標情況：鈕孔狀畸形。三點壓力夾板；以三個作用力改善關節排列的矯正夾板。",
+      "target_condition": "Boutonnière deformity",
       "context": "Part 9 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "9. Rheumatological and functional splints",
       "parts": [
@@ -705,8 +718,9 @@
     {
       "term": "Ring / Figure-8 splint",
       "pronunciation": "",
-      "english_definition": "A small finger splint that can block PIP hyperextension while allowing flexion.",
-      "traditional_chinese_definition": "環形／8字形夾板；可限制近端指間關節過伸而保留屈曲的環形手指夾板。",
+      "english_definition": "Target condition: Swan-neck deformity. A small finger splint that can block PIP hyperextension while allowing flexion.",
+      "traditional_chinese_definition": "目標情況：天鵝頸畸形。環形／8字形夾板；可限制近端指間關節過伸而保留屈曲的環形手指夾板。",
+      "target_condition": "Swan-neck deformity",
       "context": "Part 9 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "9. Rheumatological and functional splints",
       "parts": [
@@ -716,8 +730,9 @@
     {
       "term": "Thumb abduction splint",
       "pronunciation": "",
-      "english_definition": "A splint that supports the thumb in abduction and improves thumb alignment.",
-      "traditional_chinese_definition": "拇指外展夾板；把拇指承托於外展位置並改善其排列的夾板。",
+      "english_definition": "Target condition: Z-thumb deformity. A splint that supports the thumb in abduction and improves thumb alignment.",
+      "traditional_chinese_definition": "目標情況：Z形拇指畸形。拇指外展夾板；把拇指承托於外展位置並改善其排列的夾板。",
+      "target_condition": "Z-thumb deformity",
       "context": "Part 9 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "9. Rheumatological and functional splints",
       "parts": [
@@ -727,8 +742,9 @@
     {
       "term": "MCP-blocking splint",
       "pronunciation": "",
-      "english_definition": "A splint that controls motion or alignment at the metacarpophalangeal joints.",
-      "traditional_chinese_definition": "掌指關節限制夾板；控制掌指關節活動或排列的夾板。",
+      "english_definition": "Target condition: Ulnar drift. A splint that controls motion or alignment at the metacarpophalangeal joints.",
+      "traditional_chinese_definition": "目標情況：尺側偏移。掌指關節限制夾板；控制掌指關節活動或排列的夾板。",
+      "target_condition": "Ulnar drift",
       "context": "Part 9 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "9. Rheumatological and functional splints",
       "parts": [
@@ -738,8 +754,9 @@
     {
       "term": "Supportive splint",
       "pronunciation": "",
-      "english_definition": "A splint that reduces mechanical stress while preserving useful movement.",
-      "traditional_chinese_definition": "支撐性夾板；在保留實用活動的同時減低機械壓力的夾板。",
+      "english_definition": "Target condition: Osteoarthritis. A splint that reduces mechanical stress while preserving useful movement.",
+      "traditional_chinese_definition": "目標情況：骨關節炎。支撐性夾板；在保留實用活動的同時減低機械壓力的夾板。",
+      "target_condition": "Osteoarthritis",
       "context": "Part 9 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "9. Rheumatological and functional splints",
       "parts": [
@@ -749,8 +766,9 @@
     {
       "term": "Wrist stabilization splint",
       "pronunciation": "",
-      "english_definition": "A splint that stabilizes the wrist, often in slight extension, to support grip.",
-      "traditional_chinese_definition": "腕部穩定夾板；通常把手腕穩定於輕微伸展位置以支援握力的夾板。",
+      "english_definition": "Target condition: Weak grip caused by wrist muscle weakness or instability. A splint that stabilizes the wrist, often in slight extension, to support grip.",
+      "traditional_chinese_definition": "目標情況：腕肌無力或腕關節不穩造成的握力弱。腕部穩定夾板；通常把手腕穩定於輕微伸展位置以支援握力的夾板。",
+      "target_condition": "Weak grip caused by wrist muscle weakness or instability",
       "context": "Part 9 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "9. Rheumatological and functional splints",
       "parts": [
@@ -760,8 +778,9 @@
     {
       "term": "Thumb positioning splint",
       "pronunciation": "",
-      "english_definition": "A splint that places the thumb in a functional position for pinch or grasp.",
-      "traditional_chinese_definition": "拇指定位夾板；把拇指置於有利捏握或抓握之功能位置的夾板。",
+      "english_definition": "Target condition: Weak pinch caused by muscle weakness. A splint that places the thumb in a functional position for pinch or grasp.",
+      "traditional_chinese_definition": "目標情況：肌肉無力造成的捏力弱。拇指定位夾板；把拇指置於有利捏握或抓握之功能位置的夾板。",
+      "target_condition": "Weak pinch caused by muscle weakness",
       "context": "Part 9 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "9. Rheumatological and functional splints",
       "parts": [
@@ -771,8 +790,9 @@
     {
       "term": "Task-specific splint",
       "pronunciation": "",
-      "english_definition": "A splint designed to improve performance of a particular daily activity.",
-      "traditional_chinese_definition": "任務專用夾板；為改善某項特定日常活動表現而設計的夾板。",
+      "english_definition": "Target condition: Difficulty performing activities of daily living. A splint designed to improve performance of a particular daily activity.",
+      "traditional_chinese_definition": "目標情況：日常生活活動困難。任務專用夾板；為改善某項特定日常活動表現而設計的夾板。",
+      "target_condition": "Difficulty performing activities of daily living",
       "context": "Part 9 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "9. Rheumatological and functional splints",
       "parts": [
