@@ -18,8 +18,8 @@
     "chinese": "中風"
   },
   "finger extension splint": {
-    "english": "Stroke with finger-flexor spasticity",
-    "chinese": "中風伴手指屈肌痙攣"
+    "english": "Finger-flexor spasticity",
+    "chinese": "手指屈肌痙攣"
   },
   "night splint": {
     "english": "Contracture after prolonged immobility",
@@ -89,7 +89,8 @@
     return {
       ...payload,
       entries: payload.entries.map(entry => {
-        const target = TARGET_CONDITIONS[String(entry?.term || "").trim().toLowerCase()];
+        const term = String(entry?.term || "").trim().toLowerCase();
+        const target = TARGET_CONDITIONS[term];
         if (!target) return entry;
         const english = String(entry.english_definition || "").replace(/^Target condition: [^.]+\.\s*/, "");
         const chinese = String(entry.traditional_chinese_definition || "").replace(/^目標情況：[^。]+。/, "");
@@ -97,7 +98,9 @@
           ...entry,
           english_definition: `Target condition: ${target.english}. ${english}`,
           traditional_chinese_definition: `目標情況：${target.chinese}。${chinese}`,
-          target_condition: target.english
+          target_condition: target.english,
+          ...(term === "ring / figure-8 splint"
+            ? { spelling_answers: ["Ring splint", "Figure-8 splint"] } : {})
         };
       })
     };

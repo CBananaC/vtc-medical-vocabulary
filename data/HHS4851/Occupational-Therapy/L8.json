@@ -610,9 +610,9 @@
     {
       "term": "Finger extension splint",
       "pronunciation": "",
-      "english_definition": "Target condition: Stroke with finger-flexor spasticity. A splint used to support or maintain finger extension.",
-      "traditional_chinese_definition": "目標情況：中風伴手指屈肌痙攣。手指伸展夾板；用於承托或維持手指伸直的夾板。",
-      "target_condition": "Stroke with finger-flexor spasticity",
+      "english_definition": "Target condition: Finger-flexor spasticity. A splint used to support or maintain finger extension.",
+      "traditional_chinese_definition": "目標情況：手指屈肌痙攣。手指伸展夾板；用於承托或維持手指伸直的夾板。",
+      "target_condition": "Finger-flexor spasticity",
       "context": "Part 7 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "7. Neurological splints and orthoses",
       "parts": [
@@ -721,6 +721,7 @@
       "english_definition": "Target condition: Swan-neck deformity. A small finger splint that can block PIP hyperextension while allowing flexion.",
       "traditional_chinese_definition": "目標情況：天鵝頸畸形。環形／8字形夾板；可限制近端指間關節過伸而保留屈曲的環形手指夾板。",
       "target_condition": "Swan-neck deformity",
+      "spelling_answers": ["Ring splint", "Figure-8 splint"],
       "context": "Part 9 of HHS4851 Occupational Therapy Lecture 8; extracted from Occu_L1_ADL.docx and OT WS5 — Assistive Devices for ADLs.",
       "academic_area": "9. Rheumatological and functional splints",
       "parts": [

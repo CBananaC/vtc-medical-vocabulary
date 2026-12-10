@@ -15,7 +15,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-<link rel="stylesheet" href="/styles.css?v=20261210-ot-l8-v3">
+<link rel="stylesheet" href="/styles.css?v=20261210-vocab-import">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -110,8 +110,20 @@
         <div class="settings-group">
           <div class="settings-row" onclick="exportBackup()"><div class="l">Export backup<div class="desc">Save progress & dictionary cache</div></div><div class="chev">›</div></div>
           <div class="settings-row" onclick="$('backupFile').click()"><div class="l">Import backup<div class="desc">Restore from a backup file</div></div><div class="chev">›</div></div>
-          <div class="settings-row" onclick="$('importFile').click()"><div class="l">Import vocabulary<div class="desc">Merge new words from JSON</div></div><div class="chev">›</div></div>
           <div class="settings-row danger" onclick="resetProgress()"><div class="l">Reset progress<div class="desc">Clear stats and cache (keeps words)</div></div><div class="chev">›</div></div>
+        </div>
+
+        <div class="settings-group-label">Vocabulary</div>
+        <div class="settings-group">
+          <button class="settings-row vocab-import-action" type="button" onclick="$('importFile').click()">
+            <span class="l">Import vocabulary<span class="desc">Add JSON words to Words and Practice on this device</span></span>
+            <span class="chev" aria-hidden="true">›</span>
+          </button>
+          <button class="settings-row vocab-import-action" type="button" onclick="downloadVocabularyImportSample()">
+            <span class="l">Download sample JSON<span class="desc">Includes course, part, definitions, spelling clue, and full-form answer</span></span>
+            <span class="chev" aria-hidden="true">›</span>
+          </button>
+          <div id="vocabImportStatus" class="vocab-import-status" role="status"></div>
         </div>
 
         <div class="settings-group-label">Cloud sync</div>
@@ -124,7 +136,7 @@
           <div class="settings-row" onclick="checkHealth()"><div class="l">Server status<div class="desc" id="healthDesc">Tap to check</div></div><div class="chev">›</div></div>
         </div>
       </div>
-      <input type="file" id="importFile" accept=".json" style="display:none" />
+      <input type="file" id="importFile" accept=".json,application/json" style="display:none" />
       <input type="file" id="backupFile" accept=".json" style="display:none" />
     </div>
   </div>
@@ -280,9 +292,9 @@
   };
 })();
 </script>
-<script src="/ot-l8-fallback.js?v=20261210-ot-l8-v3"></script>
-<script src="/ot-l8-target-conditions.js?v=20261210-ot-l8-v3"></script>
-<script src="/l9-taxonomy-fix.js?v=20261210-ot-l8-v3"></script>
-<script src="/app.js?v=20261210-ot-l8-v3"></script>
+<script src="/ot-l8-fallback.js?v=20261210-vocab-import"></script>
+<script src="/ot-l8-target-conditions.js?v=20261210-vocab-import"></script>
+<script src="/l9-taxonomy-fix.js?v=20261210-vocab-import"></script>
+<script src="/app.js?v=20261210-vocab-import"></script>
 </body>
 </html>

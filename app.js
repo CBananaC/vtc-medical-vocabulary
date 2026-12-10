@@ -3,6 +3,7 @@
    ============================================================ */
 const LS = {
   VOCAB: "ielts_vocab_source_v1",
+  IMPORTED_VOCAB: "ielts_vocab_imported_v1",
   PROGRESS: "ielts_vocab_progress_v1",
   BOOKMARKS: "ielts_vocab_bookmarks_v1",
   DICT: "ielts_vocab_dictionary_cache_v1",
@@ -909,7 +910,7 @@ function extractWords(source) {
   }
   return cleanLoadedVocabularyItems(list);
 }
-function mergeWordLists(existing, latest) {
+function mergeWordLists(existing, latest, { imported = false } = {}) {
   existing = cleanLoadedVocabularyItems(existing || []);
   latest = cleanLoadedVocabularyItems(latest || []);
 
@@ -925,6 +926,7 @@ function mergeWordLists(existing, latest) {
 
     const old = map.get(w.key);
     const oldVisual = old.visual;
+    const oldStudyData = old.vtc;
 
     const oldCategories = Array.isArray(old.categories) ? old.categories : [];
     const oldMetadata = {
@@ -958,12 +960,29 @@ function mergeWordLists(existing, latest) {
     // Replace source metadata from latest vocab.json so old CONTINUATION filters cannot survive.
     Object.assign(old, w);
     if (oldVisual && !w.visual) old.visual = oldVisual;
+    if (imported && oldStudyData) {
+      old.vtc = {
+        ...oldStudyData,
+        ...Object.fromEntries(Object.entries(w.vtc || {}).filter(([, value]) =>
+          Array.isArray(value) ? value.length : value
+        ))
+      };
+    }
 
     const unionValues = (...values) => [...new Set(values.flatMap(value =>
       Array.isArray(value) ? value : (value ? [value] : [])
     ))];
     for (const key of Object.keys(oldMetadata)) {
       old[key] = unionValues(oldMetadata[key], w[key]);
+    }
+    if (imported) {
+      // Reimporting the same course/session/part must not grow local storage.
+      const paths = new Map();
+      for (const path of old.exactSuggestedCombinedPaths) {
+        const key = JSON.stringify([path.level, path.subject, path.topic, path.part || ""].map(normalizeKey));
+        if (!paths.has(key)) paths.set(key, path);
+      }
+      old.exactSuggestedCombinedPaths = [...paths.values()];
     }
     old.categories = [...oldCategories, ...(Array.isArray(w.categories) ? w.categories : [])]
       .filter((category, index, all) => {
@@ -1017,6 +1036,7 @@ async function bootstrap() {
   } catch (e) {
     console.warn("Could not load generated vocabulary:", e);
   }
+  words = mergeWordLists(words, readImportedVocabulary(), { imported: true });
   ensureProgressRecords();
   saveAll();
   setView(viewMode, true);
@@ -3408,52 +3428,6 @@ function makeClozeDisplay(surface, base) {
   return `${first}${blanks}${suffix}`;
 }
 
-function buildSpellingQuestionFromEntry(w, entry) {
-  const word = String(w.word || "").trim();
-  const examples = collectExampleSentencesFromEntry(entry);
-  const exampleCandidates = spellingQuestionCandidatesFromEntry(entry);
-  const forms = spellingSurfaceForms(word);
-
-  for (const item of (exampleCandidates.length ? exampleCandidates : examples.map(text => ({ text, partOfSpeech: "" })))) {
-    const ex = item.text || "";
-    for (const form of forms) {
-      const escaped = form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const re = new RegExp(`\\b${escaped}\\b`, "i");
-      if (re.test(ex)) {
-        const matched = ex.match(re)?.[0] || form;
-        const cloze = makeClozeDisplay(matched, word);
-        return {
-          prompt: ex.replace(re, cloze),
-          source: "api-example",
-          partOfSpeech: item.partOfSpeech || ""
-        };
-      }
-    }
-  }
-
-  const definition =
-    w?.vtc?.english_definition ||
-    entry?.definitions?.[0] ||
-    entry?.shortDefinitions?.[0] ||
-    entry?.mainEntries?.[0]?.meanings?.[0]?.definitionSegments?.[0]?.definition ||
-    w.def ||
-    "";
-  const definitionPos =
-    entry?.mainEntries?.[0]?.functionalLabel ||
-    entry?.mainEntries?.[0]?.partOfSpeech ||
-    entry?.functionalLabel ||
-    entry?.partOfSpeech ||
-    "";
-
-  return {
-    prompt: definition
-      ? `${definition}\n\nType the full form.`
-      : `${word.length} letters. Type the full form.`,
-    source: w?.vtc ? "vtc-source" : (definition ? "definition" : ""),
-    partOfSpeech: definition ? definitionPos : ""
-  };
-}
-
 function practiceDefinitionForWord(w) {
   const entry = dictCache[w.key] || {};
   return (
@@ -3783,6 +3757,20 @@ function makeClozeDisplay(surface, base) {
 
 function buildSpellingQuestionFromEntry(w, entry) {
   const word = String(w.word || "").trim();
+  const study = w.vtc || {};
+  const condition = study.target_condition;
+  const sourcePrompt = study.spelling_prompt || study.english_definition || "";
+  if (condition || study.spelling_prompt || (w.importedVocabulary && sourcePrompt)) {
+    const conditionLine = condition ? `Target condition: ${condition.replace(/\.+$/, "")}.` : "";
+    const clue = conditionLine && sourcePrompt.startsWith(conditionLine)
+      ? sourcePrompt.slice(conditionLine.length).trim()
+      : sourcePrompt;
+    return {
+      prompt: [conditionLine, maskSpellingAnswers(clue, w), "Answer with the full form."].filter(Boolean).join("\n\n"),
+      source: "vtc-source",
+      partOfSpeech: ""
+    };
+  }
   const examples = collectExampleSentencesFromEntry(entry);
   const exampleCandidates = spellingQuestionCandidatesFromEntry(entry);
   const forms = spellingSurfaceForms(word);
@@ -3804,19 +3792,28 @@ function buildSpellingQuestionFromEntry(w, entry) {
   const fallback = w?.vtc?.english_definition || entry?.definitions?.[0] || entry?.shortDefinitions?.[0] || "";
   if (fallback) {
     return {
-      prompt: `${fallback}\n\nAnswer with the full form.`,
+      prompt: `${w.vtc ? maskSpellingAnswers(fallback, w) : fallback}\n\nAnswer with the full form.`,
       source: w?.vtc ? "vtc-source" : "definition",
       partOfSpeech: entry?.functionalLabel || entry?.partOfSpeech || ""
     };
   }
 
   return {
-    prompt: `${word.length} letters. Type the full form.`,
+    prompt: `${(window.spellingFullFormFor?.(w) || word).length} characters. Type the full form.`,
     source: "",
     partOfSpeech: ""
   };
 }
 
+function maskSpellingAnswers(text, word) {
+  let clue = String(text || "");
+  const answers = window.spellingAcceptedFullForms?.(word) || [word.word];
+  for (const answer of [...answers].sort((a, b) => b.length - a.length)) {
+    const escaped = answer.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (escaped) clue = clue.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "giu"), "____");
+  }
+  return clue;
+}
 
 function normalizeSpelling(s) { return normalizeKey(s).replace(/[’']/g, "'"); }
 
@@ -4275,16 +4272,111 @@ async function importBackupFile(file) {
   } catch (e) { toast("Import failed: " + e.message); }
 }
 
+function readImportedVocabulary() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LS.IMPORTED_VOCAB) || "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseVocabularyUpload(source) {
+  const cleanText = value => typeof value === "string" ? value.trim() : "";
+  const cleanList = list => Array.isArray(list) ? list.map(cleanText).filter(Boolean) : [];
+  let skipped = 0;
+  const normalizeRows = rows => rows.flatMap(row => {
+    const item = typeof row === "string" ? { term: row } : row;
+    const term = cleanText(item?.term) || cleanText(item?.word);
+    if (!term) {
+      skipped++;
+      return [];
+    }
+    return [{
+      ...item,
+      term,
+      english_definition: cleanText(item.english_definition) || cleanText(item.definition),
+      parts: cleanList(Array.isArray(item.parts) ? item.parts : [item.part]),
+      grammar_labels: cleanList(item.grammar_labels)
+    }];
+  });
+
+  const root = Array.isArray(source) ? { items: source } : source;
+  const courseCode = cleanText(root?.course_code || root?.courseCode);
+  const courseTitle = cleanText(root?.course_short_title || root?.courseShortTitle || root?.course_title || root?.courseTitle);
+  const numberedSession = root?.session_type && root?.session_number
+    ? `${root.session_type} ${root.session_number}` : "";
+  const meta = {
+    courseCode: courseCode || courseTitle || "Imported Vocabulary",
+    courseTitle: courseTitle || courseCode || "Imported Vocabulary",
+    sessionLabel: cleanText(root?.session_label || root?.sessionLabel || root?.lecture) || numberedSession || "Lecture 1"
+  };
+  const normalized = { ...root };
+  if (Array.isArray(root?.items)) normalized.items = normalizeRows(root.items);
+  if (Array.isArray(root?.entries)) normalized.entries = normalizeRows(root.entries);
+  if (Array.isArray(root?.levels)) {
+    normalized.levels = root.levels.flatMap(block => {
+      const data = block?.data || block;
+      if (!Array.isArray(data?.items)) return [];
+      return [{ ...block, data: { ...data, items: normalizeRows(data.items) } }];
+    });
+  }
+  const incoming = extractWords(normalized, meta).map(word => ({ ...word, importedVocabulary: true }));
+  if (!incoming.length) throw new Error("No vocabulary found. Use a JSON word list or the sample file.");
+  return { incoming, skipped };
+}
+
+function showVocabularyImportStatus(message) {
+  const status = $("vocabImportStatus");
+  if (status) status.textContent = message;
+  toast(message);
+}
+
 async function importVocabFile(file) {
   try {
-    const json = JSON.parse(await file.text());
-    const incoming = extractWords(json);
-    words = mergeWordLists(words, incoming);
+    let source;
+    try {
+      source = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+    } catch {
+      throw new Error("Choose a valid JSON vocabulary file.");
+    }
+    const { incoming, skipped } = parseVocabularyUpload(source);
+    const saved = mergeWordLists(readImportedVocabulary(), incoming, { imported: true });
+    try {
+      localStorage.setItem(LS.IMPORTED_VOCAB, JSON.stringify(saved));
+    } catch {
+      throw new Error("This browser could not save the vocabulary. Check available storage and try a smaller file.");
+    }
+    words = mergeWordLists(words, incoming, { imported: true });
     ensureProgressRecords();
     saveAll();
     renderAll();
-    toast("Vocabulary merged");
-  } catch (e) { toast("Import failed: " + e.message); }
+    window.renderFilterPanel?.();
+    window.renderPracticeRoot?.();
+    const message = `${incoming.length} ${incoming.length === 1 ? "word" : "words"} imported or updated`;
+    showVocabularyImportStatus(skipped ? `${message}. ${skipped} invalid rows skipped.` : `${message}.`);
+  } catch (e) { showVocabularyImportStatus(e.message); }
+}
+
+function downloadVocabularyImportSample() {
+  const sample = {
+    course_short_title: "Imported Vocabulary",
+    session_label: "Lecture 1",
+    entries: [{
+      term: "Example (EX)",
+      part: "Example part",
+      english_definition: "An item used to illustrate a rule.",
+      traditional_chinese_definition: "例子",
+      spelling_prompt: "What do you call an item used to illustrate a rule?",
+      spelling_answers: ["Example"]
+    }]
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(sample, null, 2)], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "vocabulary-import-sample.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function resetProgress() {
@@ -9281,20 +9373,30 @@ setTimeout(() => {
 
     function addItemExact(item, fallbackLevel) {
       const term = item?.term || item?.word || "";
+      if (typeof term !== "string") return;
       const key = normalizeKey(term);
       if (!key) return;
-      const vtcData = item?.vtc || (
-        item?.english_definition || item?.traditional_chinese_definition
+      const study = { ...item, ...item?.vtc };
+      const studyText = field => typeof study[field] === "string" ? study[field].trim() : "";
+      const spellingAnswers = Array.isArray(study.spelling_answers)
+        ? study.spelling_answers.filter(answer => typeof answer === "string").map(answer => answer.trim()).filter(Boolean)
+        : [];
+      const vtcData = (
+        item?.vtc || study.english_definition || study.traditional_chinese_definition ||
+        study.pronunciation || study.context || study.spelling_prompt || study.target_condition || spellingAnswers.length
           ? {
               term: term.trim(),
-              pronunciation: item.pronunciation || "",
-              english_definition: item.english_definition || "",
-              traditional_chinese_definition: item.traditional_chinese_definition || "",
-              context: item.context || "",
-              academic_area: item.academic_area || "",
-              visual: item.visual || item.whoami || null,
-              source_term: item.source_term || "",
-              source_note: item.source_note || ""
+              pronunciation: studyText("pronunciation"),
+              english_definition: studyText("english_definition"),
+              traditional_chinese_definition: studyText("traditional_chinese_definition"),
+              context: studyText("context"),
+              academic_area: studyText("academic_area"),
+              visual: study.visual || study.whoami || null,
+              source_term: studyText("source_term"),
+              source_note: studyText("source_note"),
+              target_condition: studyText("target_condition"),
+              spelling_prompt: studyText("spelling_prompt"),
+              spelling_answers: spellingAnswers
             }
           : null
       );
@@ -9427,14 +9529,6 @@ setTimeout(() => {
       for (const entry of source.entries) {
         addItemExact({
           ...entry,
-          vtc: {
-            term: entry.term || "",
-            pronunciation: entry.pronunciation || "",
-            english_definition: entry.english_definition || "",
-            traditional_chinese_definition: entry.traditional_chinese_definition || "",
-            context: entry.context || "",
-            academic_area: entry.academic_area || ""
-          },
           courseCode,
           courseTitle,
           lecture,
@@ -9665,7 +9759,8 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   try {
       const bundledLists = await loadBundledVocabularyLists();
       if (!bundledLists.length) throw new Error("No bundled vocabulary source loaded");
-      words = mergeWordLists([], bundledLists.flat());
+      const bundled = mergeWordLists([], bundledLists.flat());
+      words = mergeWordLists(bundled, readImportedVocabulary(), { imported: true });
       ensureProgressRecords();
       saveAll();
       renderFilterPanel();
@@ -26764,8 +26859,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     const raw = String(w?.word || "");
     const out = [];
     const seen = new Set();
-    for (const part of raw.split(/\s*\/\s*/)) {
-      for (const form of expandOne(part)) {
+    const custom = w?.vtc?.spelling_answers;
+    const parts = Array.isArray(custom) && custom.length ? custom : raw.split(/\s*\/\s*/);
+    for (const part of parts) {
+      for (const form of (custom?.length ? [part] : expandOne(part))) {
         const value = clean(form);
         const key = normal(value);
         if (!key || seen.has(key)) continue;
