@@ -104,6 +104,7 @@ PUBLIC_STATIC_FILES = {
     VOCABULARY_MANIFEST_RELATIVE_PATH,
     *BUNDLED_VOCABULARY_FILES,
     "app.js",
+    "l9-taxonomy-fix.js",
     "styles.css",
     "sw.js",
     "manifest.webmanifest",
