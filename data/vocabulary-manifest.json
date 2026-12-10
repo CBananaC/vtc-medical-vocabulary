@@ -10,6 +10,8 @@
       "L4": "Lecture 4",
       "L5": "Lecture 5",
       "L6": "Lecture 6",
+      "L7": "Lecture 7",
+      "L8": "Lecture 8",
       "W1": "Workshop 1",
       "W2": "Workshop 2",
       "T1": "Tutorial 1",
@@ -198,6 +200,15 @@
       "session_type": "Lecture",
       "session_number": 9,
       "display": "HHS4185 · Common Rehab · Lecture 9"
+    },
+    {
+      "path": "data/HHS4851/Occupational-Therapy/L8.json",
+      "course_code": "HHS4851",
+      "course_short_title": "Occupational Therapy",
+      "session_code": "L8",
+      "session_type": "Lecture",
+      "session_number": 8,
+      "display": "HHS4851 · Occupational Therapy · Lecture 8"
     }
   ]
 }
