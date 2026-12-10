@@ -105,6 +105,7 @@ PUBLIC_STATIC_FILES = {
     *BUNDLED_VOCABULARY_FILES,
     "app.js",
     "l9-taxonomy-fix.js",
+    "ot-l8-fallback.js",
     "styles.css",
     "sw.js",
     "manifest.webmanifest",
