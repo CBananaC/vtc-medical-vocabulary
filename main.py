@@ -145,6 +145,34 @@ def root():
     return send_from_directory(BASE_DIR, APP_ENTRYPOINT)
 
 
+OT_LECTURE_9_PATH = "data/HHS4851/Occupational-Therapy/L9.json"
+
+
+@app.get("/data/vocabulary-manifest.json")
+def vocabulary_manifest():
+    # Production mounts the original vocabulary directory separately.
+    # Add this bundled lecture without modifying that directory.
+    manifest = json.loads(VOCABULARY_MANIFEST_PATH.read_text(encoding="utf-8"))
+    datasets = manifest.setdefault("datasets", [])
+    if not any(item.get("path") == OT_LECTURE_9_PATH for item in datasets if isinstance(item, dict)):
+        datasets.append({
+            "path": OT_LECTURE_9_PATH,
+            "course_code": "HHS4851",
+            "course_short_title": "Occupational Therapy",
+            "session_type": "Lecture",
+            "session_number": 9,
+            "session_code": "L9",
+        })
+    response = jsonify(manifest)
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.get("/" + OT_LECTURE_9_PATH)
+def occupational_therapy_lecture_9():
+    return send_from_directory(BASE_DIR, "ot-lecture-9.json", mimetype="application/json")
+
+
 @app.get("/favicon.ico")
 def favicon():
     return send_from_directory(BASE_DIR, "icon.png", mimetype="image/png")

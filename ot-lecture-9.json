@@ -1,0 +1,351 @@
+{
+  "format_version": "1.0",
+  "title": "Occupational Therapy Lecture 9 — Cognitive Training and HK-MoCA",
+  "course_code": "HHS4851",
+  "course_short_title": "Occupational Therapy",
+  "session_label": "Lecture 9",
+  "session_type": "Lecture",
+  "session_number": 9,
+  "session_code": "L9",
+  "provenance": {
+    "source_file": "Occu_L1_ADL.docx",
+    "source_status": "generated_not_verified",
+    "note": "Activity and assessment labels follow the learner’s notes. Glosses are original study wording. The 5-minute part follows the heading in the notes, which has not been checked against an official protocol."
+  },
+  "parts": [
+    "1. Paper-and-pencil cognitive training",
+    "2. Face and Place cognitive training",
+    "3. HK-MoCA 10-minute protocol",
+    "4. HK-MoCA 5-minute protocol"
+  ],
+  "entries": [
+    {
+      "term": "Appointment planning",
+      "english_definition": "Work backwards from an appointment time to decide when to leave.",
+      "traditional_chinese_definition": "預約計劃",
+      "parts": [
+        "1. Paper-and-pencil cognitive training"
+      ],
+      "context": "1. Paper-and-pencil cognitive training"
+    },
+    {
+      "term": "Date calculation",
+      "english_definition": "Work out how many days or weeks remain before an event.",
+      "traditional_chinese_definition": "日期計算",
+      "parts": [
+        "1. Paper-and-pencil cognitive training"
+      ],
+      "context": "1. Paper-and-pencil cognitive training"
+    },
+    {
+      "term": "Spot the differences",
+      "english_definition": "Compare two pictures and identify what has changed.",
+      "traditional_chinese_definition": "找不同",
+      "parts": [
+        "1. Paper-and-pencil cognitive training"
+      ],
+      "context": "1. Paper-and-pencil cognitive training"
+    },
+    {
+      "term": "Counting bowls",
+      "english_definition": "Count the individual bowls in a picture where some overlap.",
+      "traditional_chinese_definition": "數碗",
+      "parts": [
+        "1. Paper-and-pencil cognitive training"
+      ],
+      "context": "1. Paper-and-pencil cognitive training"
+    },
+    {
+      "term": "Digit listening",
+      "english_definition": "Listen to a sequence of digits and write them in the order heard.",
+      "traditional_chinese_definition": "聽數字",
+      "parts": [
+        "1. Paper-and-pencil cognitive training"
+      ],
+      "context": "1. Paper-and-pencil cognitive training"
+    },
+    {
+      "term": "Shopping calculation",
+      "english_definition": "Add up prices and calculate how much money remains.",
+      "traditional_chinese_definition": "購物計算",
+      "parts": [
+        "1. Paper-and-pencil cognitive training"
+      ],
+      "context": "1. Paper-and-pencil cognitive training"
+    },
+    {
+      "term": "Find grandfather",
+      "english_definition": "Find the same older man across a set of photographs.",
+      "traditional_chinese_definition": "找爺爺",
+      "parts": [
+        "1. Paper-and-pencil cognitive training"
+      ],
+      "context": "1. Paper-and-pencil cognitive training"
+    },
+    {
+      "term": "Fish directions",
+      "english_definition": "Count fish separately according to whether they face left or right.",
+      "traditional_chinese_definition": "魚的方向",
+      "parts": [
+        "1. Paper-and-pencil cognitive training"
+      ],
+      "context": "1. Paper-and-pencil cognitive training"
+    },
+    {
+      "term": "Pattern reasoning",
+      "english_definition": "Identify the rule behind a visual sequence and predict what comes next.",
+      "traditional_chinese_definition": "圖案推理",
+      "parts": [
+        "1. Paper-and-pencil cognitive training"
+      ],
+      "context": "1. Paper-and-pencil cognitive training"
+    },
+    {
+      "term": "Odd one out",
+      "english_definition": "Identify the item that does not share the others’ defining feature.",
+      "traditional_chinese_definition": "找出異類",
+      "parts": [
+        "1. Paper-and-pencil cognitive training"
+      ],
+      "context": "1. Paper-and-pencil cognitive training"
+    },
+    {
+      "term": "Introduction",
+      "english_definition": "Welcome participants, introduce the facilitators, and outline the session.",
+      "traditional_chinese_definition": "開場介紹",
+      "parts": [
+        "2. Face and Place cognitive training"
+      ],
+      "context": "2. Face and Place cognitive training"
+    },
+    {
+      "term": "Number song",
+      "english_definition": "Warm up by singing a familiar song that uses numbers.",
+      "traditional_chinese_definition": "數字歌",
+      "parts": [
+        "2. Face and Place cognitive training"
+      ],
+      "context": "2. Face and Place cognitive training"
+    },
+    {
+      "term": "Reality orientation",
+      "english_definition": "Use cues to identify the current date, time, place, or weather.",
+      "traditional_chinese_definition": "現實導向",
+      "parts": [
+        "2. Face and Place cognitive training"
+      ],
+      "context": "2. Face and Place cognitive training"
+    },
+    {
+      "term": "Face recognition",
+      "english_definition": "Identify familiar people in photographs from different ages.",
+      "traditional_chinese_definition": "人面辨認",
+      "parts": [
+        "2. Face and Place cognitive training"
+      ],
+      "context": "2. Face and Place cognitive training"
+    },
+    {
+      "term": "Face searching",
+      "english_definition": "Find a familiar face among several other photographs.",
+      "traditional_chinese_definition": "眾裏尋他／她",
+      "parts": [
+        "2. Face and Place cognitive training"
+      ],
+      "context": "2. Face and Place cognitive training"
+    },
+    {
+      "term": "Place recognition",
+      "english_definition": "Identify familiar locations using photographs or landmarks.",
+      "traditional_chinese_definition": "景象辨認",
+      "parts": [
+        "2. Face and Place cognitive training"
+      ],
+      "context": "2. Face and Place cognitive training"
+    },
+    {
+      "term": "Past and present comparison",
+      "english_definition": "Compare historical and recent photographs of a place.",
+      "traditional_chinese_definition": "今昔對照",
+      "parts": [
+        "2. Face and Place cognitive training"
+      ],
+      "context": "2. Face and Place cognitive training"
+    },
+    {
+      "term": "Reminiscence",
+      "english_definition": "Recall and share personal memories prompted by familiar people, places, or images.",
+      "traditional_chinese_definition": "懷緬",
+      "parts": [
+        "2. Face and Place cognitive training"
+      ],
+      "context": "2. Face and Place cognitive training"
+    },
+    {
+      "term": "Closing activity",
+      "english_definition": "Repeat the opening song, remind participants of the next session, and say goodbye.",
+      "traditional_chinese_definition": "結束活動",
+      "parts": [
+        "2. Face and Place cognitive training"
+      ],
+      "context": "2. Face and Place cognitive training"
+    },
+    {
+      "term": "Hong Kong Montreal Cognitive Assessment (HK-MoCA)",
+      "english_definition": "A cognitive screening tool. Your notes describe a 10-minute assessment version.",
+      "traditional_chinese_definition": "香港版蒙特利爾認知評估",
+      "parts": [
+        "3. HK-MoCA 10-minute protocol"
+      ],
+      "context": "3. HK-MoCA 10-minute protocol",
+      "spelling_answers": [
+        "Hong Kong Montreal Cognitive Assessment",
+        "Montreal Cognitive Assessment"
+      ]
+    },
+    {
+      "term": "Reference cutoff",
+      "english_definition": "A threshold in the score reference used to help interpret screening results.",
+      "traditional_chinese_definition": "參考截點",
+      "parts": [
+        "3. HK-MoCA 10-minute protocol"
+      ],
+      "context": "3. HK-MoCA 10-minute protocol"
+    },
+    {
+      "term": "Normative percentiles",
+      "english_definition": "Reference rankings that compare a score with a relevant group, such as one matched by age and education.",
+      "traditional_chinese_definition": "常模百分位數",
+      "parts": [
+        "3. HK-MoCA 10-minute protocol"
+      ],
+      "context": "3. HK-MoCA 10-minute protocol"
+    },
+    {
+      "term": "Alternating trail-making",
+      "english_definition": "Connect a sequence while switching between two types of targets. This probes executive and visuospatial skills.",
+      "traditional_chinese_definition": "交替連線",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Cube copying",
+      "english_definition": "Reproduce a three-dimensional line drawing to test visuospatial construction.",
+      "traditional_chinese_definition": "臨摹立方體",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Clock drawing",
+      "english_definition": "Draw a clock face and position the hands to show a specified time.",
+      "traditional_chinese_definition": "畫鐘",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Animal naming",
+      "english_definition": "Identify pictured animals aloud as a language naming task.",
+      "traditional_chinese_definition": "動物命名",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Immediate recall",
+      "english_definition": "Repeat newly presented information during initial learning.",
+      "traditional_chinese_definition": "即時回憶",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Forward digit span",
+      "english_definition": "Repeat heard digits in the same order.",
+      "traditional_chinese_definition": "順序數字廣度",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Backward digit span",
+      "english_definition": "Repeat heard digits in reverse order.",
+      "traditional_chinese_definition": "倒序數字廣度",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Vigilance",
+      "english_definition": "Respond when a designated target occurs in a stream of stimuli.",
+      "traditional_chinese_definition": "持續注意",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Serial 7 subtraction",
+      "english_definition": "Subtract seven repeatedly from a starting number to probe attention and mental calculation.",
+      "traditional_chinese_definition": "連續減七",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Sentence repetition",
+      "english_definition": "Repeat a spoken sentence as accurately as possible.",
+      "traditional_chinese_definition": "句子複述",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Verbal fluency",
+      "english_definition": "Produce as many relevant words as possible under a time limit and a specified rule.",
+      "traditional_chinese_definition": "語詞流暢度",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Abstraction",
+      "english_definition": "Explain a shared higher-level concept between two items.",
+      "traditional_chinese_definition": "抽象思維",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Delayed recall",
+      "english_definition": "Retrieve previously learned information after an interval.",
+      "traditional_chinese_definition": "延遲回憶",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    },
+    {
+      "term": "Orientation",
+      "english_definition": "Identify current time and location information.",
+      "traditional_chinese_definition": "定向力",
+      "parts": [
+        "4. HK-MoCA 5-minute protocol"
+      ],
+      "context": "4. HK-MoCA 5-minute protocol"
+    }
+  ]
+}
