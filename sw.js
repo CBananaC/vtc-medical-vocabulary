@@ -1,4 +1,4 @@
-const CACHE_NAME = "ielts-vocab-pwa-v83-20261211-ot-cognition";
+const CACHE_NAME = "ielts-vocab-pwa-v84-20261211-ot-cognition";
 const VOCABULARY_MANIFEST_PATH = "/data/vocabulary-manifest.json";
 
 const APP_SHELL = [
