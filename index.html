@@ -326,6 +326,37 @@
   };
 })();
 </script>
+<script>
+(() => {
+  const dataset = {"format_version":"1.0","title":"Occupational Therapy Lecture 10 — Spelling and Terminology","course_code":"HHS4851","course_short_title":"Occupational Therapy","session_label":"Lecture 10","session_type":"Lecture","session_number":10,"session_code":"L10","provenance":{"source_status":"generated_not_verified","note":"General study vocabulary with original bilingual glosses."},"parts":["1. Spelling and terminology"],"entries":[{"term":"Physiological","english_definition":"Relating to physical capacities and normal body functions.","traditional_chinese_definition":"生理的","parts":["1. Spelling and terminology"],"context":"Occupational therapy terminology","spelling_prompt":"Relating to physical capacities and normal body functions.","spelling_answers":["Physiological"]},{"term":"Simulated occupation","english_definition":"Practising a task resembling a real-life activity in a controlled environment.","traditional_chinese_definition":"模擬性作業","parts":["1. Spelling and terminology"],"context":"Occupational therapy terminology","spelling_prompt":"Practising a task resembling a real-life activity in a controlled environment.","spelling_answers":["Simulated occupation"]},{"term":"Social interaction skills","english_definition":"Skills used to communicate and interact with other people during activities.","traditional_chinese_definition":"社交互動技巧","parts":["1. Spelling and terminology"],"context":"Occupational therapy terminology","spelling_prompt":"Skills used to communicate and interact with other people during activities.","spelling_answers":["Social interaction skills"]},{"term":"Itchiness","english_definition":"An uncomfortable sensation that creates the urge to scratch.","traditional_chinese_definition":"痕癢","parts":["1. Spelling and terminology"],"context":"Occupational therapy terminology","spelling_prompt":"An uncomfortable sensation that creates the urge to scratch.","spelling_answers":["Itchiness"]},{"term":"Disfigurement","english_definition":"An alteration in physical appearance, for example due to scarring.","traditional_chinese_definition":"外觀受損／毀容","parts":["1. Spelling and terminology"],"context":"Occupational therapy terminology","spelling_prompt":"An alteration in physical appearance, for example due to scarring.","spelling_answers":["Disfigurement"]},{"term":"Embarrassment","english_definition":"A feeling of self-consciousness or discomfort about how others perceive oneself.","traditional_chinese_definition":"尷尬","parts":["1. Spelling and terminology"],"context":"Occupational therapy terminology","spelling_prompt":"A feeling of self-consciousness or discomfort about how others perceive oneself.","spelling_answers":["Embarrassment"]},{"term":"Explanation","english_definition":"A statement that makes a concept, instruction or reason clear.","traditional_chinese_definition":"解釋","parts":["1. Spelling and terminology"],"context":"Occupational therapy terminology","spelling_prompt":"A statement that makes a concept, instruction or reason clear.","spelling_answers":["Explanation"]}]};
+  const path = "data/HHS4851/Occupational-Therapy/L10.json";
+  const fetchSource = window.fetch.bind(window);
+  const json = payload => new Response(JSON.stringify(payload), {
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }
+  });
+  window.fetch = async (input, init) => {
+    const value = input && typeof input === "object" && "url" in input ? input.url : input;
+    const url = new URL(value, window.location.href);
+    if (url.origin !== window.location.origin) return fetchSource(input, init);
+    if (url.pathname === "/" + path) return json(dataset);
+    const response = await fetchSource(input, init);
+    if (url.pathname !== "/data/vocabulary-manifest.json" || !response.ok) return response;
+    const manifest = await response.json();
+    const datasets = Array.isArray(manifest.datasets) ? manifest.datasets : [];
+    if (!datasets.some(item => item?.path === path)) {
+      datasets.push({
+        path,
+        course_code: dataset.course_code,
+        course_short_title: dataset.course_short_title,
+        session_type: dataset.session_type,
+        session_number: dataset.session_number,
+        session_code: dataset.session_code
+      });
+    }
+    return json({ ...manifest, datasets });
+  };
+})();
+</script>
 <script src="/app.js?v=20261210-vocab-import"></script>
 </body>
 </html>
