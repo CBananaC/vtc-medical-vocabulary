@@ -1,4 +1,4 @@
-const CACHE_NAME = "ielts-vocab-pwa-v84-20261211-ot-cognition";
+const CACHE_NAME = "ielts-vocab-pwa-v85-20261213-target-recall";
 const VOCABULARY_MANIFEST_PATH = "/data/vocabulary-manifest.json";
 
 const APP_SHELL = [
@@ -11,9 +11,9 @@ const APP_SHELL = [
   "/icon-192.png",
   "/icon-512.png",
   "/ot-l8-fallback.js?v=20261210-vocab-import",
-  "/ot-l8-target-conditions.js?v=20261210-vocab-import",
+  "/ot-l8-target-conditions.js?v=20261213-target-recall",
   "/l9-taxonomy-fix.js?v=20261210-vocab-import",
-  "/app.js?v=20261210-vocab-import",
+  "/app.js?v=20261213-target-recall",
   "/styles.css?v=20261210-vocab-import"
 ];
 

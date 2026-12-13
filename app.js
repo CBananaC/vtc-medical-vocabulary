@@ -6691,6 +6691,7 @@ setTimeout(() => {
   // ── Layer 2: Practice type + inline options ──────────────────
   function renderLayer2(root) {
     const pool = wizardPool();
+    if (window.renderOtTargetRecall?.(root, pool, wizard.filter.parts)) return;
     const isRemainingPool = Array.isArray(wizard.poolOverrideKeys);
     const exactRepeatWords = Array.isArray(wizard.repeatPoolKeys)
       ? wizard.repeatPoolKeys.map(k => words.find(w => w.key === k)).filter(Boolean)
