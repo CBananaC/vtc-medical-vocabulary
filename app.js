@@ -1791,11 +1791,14 @@ function practicePosLabel(w, entry) {
 }
 
 function spellPromptLabelHtml(w, entry) {
+  if (w?.vtc?.spelling_answer_kind === "degrees") return "Type the angle in degrees";
+  if (w?.vtc?.spelling_answer_kind === "palpation") return "Type the palpation site or limitation";
   const pos = practicePosLabel(w, entry);
   return `Spell the full form${pos ? ` · ${escapeHtml(pos)}` : ""}`;
 }
 
 function spellingQuestionLabelHtml(w, q, entry) {
+  if (w?.vtc?.spelling_answer_kind) return spellPromptLabelHtml(w, entry);
   const pos = String(q?.partOfSpeech || "").trim();
   return `Spell the full form${pos ? ` · ${escapeHtml(pos)}` : (practicePosLabel(w, entry) ? ` · ${escapeHtml(practicePosLabel(w, entry))}` : "")}`;
 }
@@ -3465,6 +3468,8 @@ function practiceHintForWord(w) {
 // Use the app's accepted full-form resolver so abbreviation prompts follow the
 // same full-form rule as answer checking.
 function spellingHintForWord(w) {
+  if (w?.vtc?.spelling_answer_kind === "degrees") return "Type the number. The degree symbol is optional.";
+  if (w?.vtc?.spelling_answer_kind === "palpation") return w.vtc.context;
   let target = String(w?.word || "").trim();
   try {
     if (typeof window.spellingFullFormFor === "function") {
@@ -3758,6 +3763,9 @@ function makeClozeDisplay(surface, base) {
 function buildSpellingQuestionFromEntry(w, entry) {
   const word = String(w.word || "").trim();
   const study = w.vtc || {};
+  if (study.spelling_answer_kind && study.spelling_prompt) {
+    return { prompt: study.spelling_prompt, source: "vtc-source", partOfSpeech: "" };
+  }
   const condition = study.target_condition;
   const sourcePrompt = study.spelling_prompt || study.english_definition || "";
   if (condition || study.spelling_prompt || (w.importedVocabulary && sourcePrompt)) {
@@ -3823,7 +3831,24 @@ function spellingAnswerMatches(w, answer) {
   const expected = typeof window.spellingAcceptedFullForms === "function"
     ? window.spellingAcceptedFullForms(w)
     : [w.word, ...String(w.word || "").split(/\s*\/\s*/).map(v => v.trim())];
+  if (w?.vtc?.spelling_answer_kind === "degrees") {
+    const number = actual.match(/^(\d+(?:\.\d+)?)\s*°?$/)?.[1];
+    return number !== undefined && expected.some(value => Number(value.replace(/°$/, "")) === Number(number));
+  }
+  if (w?.vtc?.spelling_answer_kind === "palpation") {
+    const normalizeSite = value => normalizeSpelling(value)
+      .replace(/[\p{P}\p{S}]+/gu, " ").replace(/\b(?:the|a|an)\b/g, " ").replace(/\s+/g, " ").trim();
+    return expected.some(value => normalizeSite(value) === normalizeSite(actual));
+  }
   return expected.some(value => normalizeSpelling(value) === actual);
+}
+
+function appendTypedStudyFeedback(body, word) {
+  if (!word?.vtc?.spelling_answer_kind || !body || body.querySelector(".typed-study-feedback")) return;
+  const feedback = document.createElement("div");
+  feedback.className = "em-practice-en typed-study-feedback";
+  feedback.textContent = word.vtc.english_definition;
+  body.appendChild(feedback);
 }
 
 function answerSpell(w) {
@@ -5894,7 +5919,9 @@ setTimeout(() => {
   }
 
   function practicePoolForMode(pool, mode) {
-    return mode === "whoami" ? pool.filter(isWhoAmIWord) : pool;
+    if (mode === "spelling") return pool;
+    const vocabulary = pool.filter(word => !word.vtc?.spelling_answer_kind);
+    return mode === "whoami" ? vocabulary.filter(isWhoAmIWord) : vocabulary;
   }
 
   window.isVisualSkillWord = isWhoAmIWord;
@@ -6562,7 +6589,9 @@ setTimeout(() => {
         const selected = wizard.filter[dim.key] || [];
         const chips = counts.map(([value, count]) => {
           const safeValue = String(value).replace(/'/g, "\\'");
-          return `<button class="pw-chip ${selected.includes(value) ? "active" : ""}" onclick="practiceToggleFilter('${dim.key}','${escapeHtml(safeValue)}')">${escapeHtml(value)}<span class="n">${count}</span></button>`;
+          const label = courseValue === "HHS4867::Movement Science" && field === "lecture" && value === "14"
+            ? "14. ROM Angles and MMT Palpation" : value;
+          return `<button class="pw-chip ${selected.includes(value) ? "active" : ""}" onclick="practiceToggleFilter('${dim.key}','${escapeHtml(safeValue)}')">${escapeHtml(label)}<span class="n">${count}</span></button>`;
         }).join("");
         return `
           <div class="pw-course-session-row">
@@ -6704,7 +6733,7 @@ setTimeout(() => {
     if (wizard.length < 1 || wizard.length > maxLen) wizard.length = Math.min(isRemainingPool ? pool.length : DEFAULT_LENGTH, maxLen);
     const poolKeys = pool.map(w => w.key);
 
-    const modeCards = MODES.map(m => {
+    const modeCards = MODES.filter(m => m.id === "spelling" || !pool.length || pool.some(w => !w.vtc?.spelling_answer_kind)).map(m => {
       const modePool = practicePoolForMode(pool, m.id);
       const modePoolKeys = modePool.map(w => w.key);
       const modeMaxLen = isRemainingPool
@@ -7030,7 +7059,9 @@ setTimeout(() => {
   // ============================================================
   function startPracticeSession(opts) {
     const { mode, pool, length, studyUntilMastered, spellTillRemember, repeatWrongSpelling, muteAudio, poolDescription } = opts;
-    const eligiblePool = (Array.isArray(pool) ? pool : []).filter(word => word && !isWordHiddenFromTests(word));
+    const eligiblePool = practicePoolForMode(
+      (Array.isArray(pool) ? pool : []).filter(word => word && !isWordHiddenFromTests(word)), mode
+    );
     if (!eligiblePool.length) {
       toast("No words available; hidden words are excluded from tests");
       return;
@@ -9397,6 +9428,7 @@ setTimeout(() => {
               source_note: studyText("source_note"),
               target_condition: studyText("target_condition"),
               spelling_prompt: studyText("spelling_prompt"),
+              spelling_answer_kind: studyText("spelling_answer_kind"),
               spelling_answers: spellingAnswers
             }
           : null
@@ -15789,6 +15821,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     const body = document.getElementById("gameBody");
     if (!body) return;
     if (body.querySelector(".em-correct-actions")) return;
+    appendTypedStudyFeedback(body, w);
 
     const row = document.createElement("div");
     row.className = "em-correct-actions";
@@ -15970,9 +16003,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
         if (!inp) return;
 
         const ans = inp.value;
-        const ok = typeof normalizeSpelling === "function"
-          ? normalizeSpelling(ans) === normalizeSpelling(w.word)
-          : String(ans || "").trim().toLowerCase() === String(w.word || "").trim().toLowerCase();
+        const ok = spellingAnswerMatches(w, ans);
 
         if (typeof handleAnswer === "function") handleAnswer(w, ok);
 
@@ -26645,6 +26676,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     result.style.cssText = "margin-top:12px;text-align:center;color:#3F6212;font-weight:800";
     result.textContent = "✓ Correct!";
     body.appendChild(result);
+    appendTypedStudyFeedback(body, w);
 
     const row = document.createElement("div");
     row.className = "em-correct-actions str-correct-actions";
