@@ -3025,18 +3025,22 @@ function skipCurrentPracticeWord() {
 window.skipCurrentPracticeWord = skipCurrentPracticeWord;
 
 function pronunciationTextForWord(w) {
+  if (activePracticeGame()?.mode === "spelling") {
+    const edited = editedSpellingAnswers(w)[0];
+    if (edited) return edited;
+  }
   const answer = w?.vtc?.spelling_answer_kind === "ot-target-condition"
     ? w.vtc.spelling_answers?.[0] : "";
   return answer || w?.word || "";
 }
 
 function cachedPronunciationMatches(w, entry) {
-  return w?.vtc?.spelling_answer_kind !== "ot-target-condition" ||
-    entry?.audioText === pronunciationTextForWord(w);
+  const text = pronunciationTextForWord(w);
+  return entry?.audioText ? entry.audioText === text : text === w?.word;
 }
 
 async function fetchVtcAudio(w) {
-  if (!w?.vtc) return null;
+  if (!w?.word) return null;
   const audioText = pronunciationTextForWord(w);
   if (vtcAudioCache[w.key] && cachedPronunciationMatches(w, vtcAudioCache[w.key])) return vtcAudioCache[w.key];
 
@@ -3051,12 +3055,14 @@ async function fetchVtcAudio(w) {
 
   const entry = {
     source: "google-cloud-tts",
-    pronunciation: w.vtc.pronunciation || "",
+    pronunciation: w.vtc?.pronunciation || "",
     audioText,
     audioUrl: data.audioDataUri,
     audioMimeType: data.mimeType || "audio/mpeg",
-    definitions: w.vtc.english_definition ? [w.vtc.english_definition] : [],
-    shortDefinitions: w.vtc.english_definition ? [w.vtc.english_definition] : []
+    ...(w.vtc?.english_definition ? {
+      definitions: [w.vtc.english_definition],
+      shortDefinitions: [w.vtc.english_definition]
+    } : {})
   };
   vtcAudioCache[w.key] = entry;
   dictCache[w.key] = { ...(dictCache[w.key] || {}), ...entry };
@@ -3081,7 +3087,7 @@ async function playAudioFor(key, sourceBtn) {
   if (!w) return;
   let entry = cachedPronunciationMatches(w, dictCache[key]) ? dictCache[key] : null;
   const btn = sourceBtn || (currentWord && currentWord.key === key ? $("audioBtn") : null);
-  if (w.vtc && !entry?.audioUrl) {
+  if ((w.vtc || dictCache[key]?.audioText || pronunciationTextForWord(w) !== w.word) && !entry?.audioUrl) {
     try {
       if (btn) btn.classList.add("playing");
       toast("Generating Google pronunciation…");
@@ -3843,6 +3849,95 @@ function maskSpellingAnswers(text, word) {
 
 function normalizeSpelling(s) { return normalizeKey(s).replace(/[’']/g, "'"); }
 
+const SPELLING_ANSWER_OVERRIDES = "vtc_spelling_answer_overrides_v1";
+
+function readSpellingAnswerOverrides() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SPELLING_ANSWER_OVERRIDES) || "{}");
+    return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+  } catch {
+    return {};
+  }
+}
+
+function editedSpellingAnswers(word) {
+  const key = word?.key;
+  if (!key) return [];
+  const saved = readSpellingAnswerOverrides();
+  const answers = Object.hasOwn(saved, key) && saved[key];
+  return Array.isArray(answers) ? answers.filter(answer => typeof answer === "string" && answer.trim()) : [];
+}
+
+function saveSpellingAnswerOverride(word, answers) {
+  const saved = Object.assign(Object.create(null), readSpellingAnswerOverrides());
+  if (answers.length) saved[word.key] = answers;
+  else delete saved[word.key];
+  try {
+    localStorage.setItem(SPELLING_ANSWER_OVERRIDES, JSON.stringify(saved));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function addSpellingAnswerEditor(container, word, onChange) {
+  if (!container || !word?.key || container.querySelector(".spelling-answer-editor")) return;
+  const editor = document.createElement("details");
+  editor.className = "spelling-answer-editor";
+  editor.innerHTML = `
+    <summary>Edit answer</summary>
+    <form>
+      <label>Accepted answers (one per line). The first is shown in feedback.
+        <textarea rows="3" required autocomplete="off" spellcheck="false"></textarea>
+      </label>
+      <div class="em-correct-actions">
+        <button class="em-action-btn primary" type="submit">Save answer</button>
+        <button class="em-action-btn secondary" type="button" data-restore>Restore original</button>
+      </div>
+    </form>
+    <div class="spelling-answer-status" role="status"></div>
+  `;
+  const form = editor.querySelector("form");
+  const field = editor.querySelector("textarea");
+  const status = editor.querySelector("[role=status]");
+  const restore = editor.querySelector("[data-restore]");
+  const refresh = () => {
+    field.value = (window.spellingAcceptedFullForms?.(word) || [word.word]).join("\n");
+    restore.disabled = !editedSpellingAnswers(word).length;
+  };
+  const persist = (answers, message) => {
+    if (!saveSpellingAnswerOverride(word, answers)) {
+      status.textContent = "This browser could not save the answer.";
+      return;
+    }
+    refresh();
+    status.textContent = message;
+    onChange?.(window.spellingFullFormFor?.(word) || word.word);
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    const answers = [...new Set(field.value.split(/\r?\n/).map(answer => answer.trim()).filter(Boolean))];
+    if (!answers.length) {
+      status.textContent = "Enter at least one answer.";
+      return;
+    }
+    if (word.vtc?.spelling_answer_kind === "degrees" &&
+        answers.some(answer => !/^\d+(?:\.\d+)?\s*°?$/.test(answer))) {
+      status.textContent = "Enter a number in degrees, such as 90 or 90°.";
+      return;
+    }
+    if (["palpation", "ot-target-condition"].includes(word.vtc?.spelling_answer_kind) &&
+        answers.some(answer => !/[\p{L}\p{N}]/u.test(answer))) {
+      status.textContent = "Enter an anatomical site, condition, or difficulty.";
+      return;
+    }
+    persist(answers, "Saved for future spelling tests on this device.");
+  };
+  restore.onclick = () => persist([], "Original answers restored.");
+  refresh();
+  container.appendChild(editor);
+}
+
 function spellingAnswerMatches(w, answer) {
   const actual = normalizeSpelling(answer);
   if (!actual) return false;
@@ -3912,8 +4007,12 @@ function answerSpell(w) {
   result.style.fontWeight = "700";
   result.innerHTML = ok
     ? `<div style="color:#3F6212">✓ Correct!</div>`
-    : `<div style="color:#9F1239">Correct: <b>${escapeHtml(w.word)}</b></div>`;
+    : `<div style="color:#9F1239">Correct: <b>${escapeHtml(window.spellingFullFormFor?.(w) || w.word)}</b></div>`;
   body.appendChild(result);
+  addSpellingAnswerEditor(body, w, answer => {
+    const label = result.querySelector("b");
+    if (label) label.textContent = answer;
+  });
 
   const next = document.createElement("button");
   next.className = "game-btn primary";
@@ -7709,8 +7808,12 @@ setTimeout(() => {
     result.style.fontWeight = "700";
     result.innerHTML = ok
       ? `<div style="color:#3F6212">✓ Correct!</div>`
-      : `<div style="color:#9F1239">Correct: <b>${escapeHtml(w.word)}</b></div>`;
+      : `<div style="color:#9F1239">Correct: <b>${escapeHtml(window.spellingFullFormFor?.(w) || w.word)}</b></div>`;
     body.appendChild(result);
+    addSpellingAnswerEditor(body, w, answer => {
+      const label = result.querySelector("b");
+      if (label) label.textContent = answer;
+    });
 
     const next = document.createElement("button");
     next.className = "game-btn primary";
@@ -15861,6 +15964,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     }
 
     const more = document.getElementById("learningMoreInfoBtn");
+    if (activePracticeGame()?.mode === "spelling") addSpellingAnswerEditor(body, w);
     const skip = document.getElementById("learningSkipBtn");
     const cont = document.getElementById("learningContinueBtn");
 
@@ -26710,6 +26814,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       <button class="em-bookmark-btn" id="strBookmarkBtn" type="button"></button>
     `;
     body.appendChild(row);
+    addSpellingAnswerEditor(body, w);
 
     if (typeof window.bindWordBookmarkButton === "function") {
       window.bindWordBookmarkButton(document.getElementById("strBookmarkBtn"), w);
@@ -26912,6 +27017,8 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   }
 
   function acceptedFullForms(w) {
+    const edited = editedSpellingAnswers(w);
+    if (edited.length) return edited;
     const raw = String(w?.word || "");
     const out = [];
     const seen = new Set();
@@ -27052,6 +27159,14 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
           const visual = content.querySelector(".em-visual-answer");
           if (visual) visual.insertAdjacentHTML("afterend", comparison);
           else content.insertAdjacentHTML("afterbegin", comparison);
+          if (activePracticeGame()?.mode === "spelling") {
+            addSpellingAnswerEditor(content, input.repeatWord || input.word, updated => {
+              const heading = document.querySelector("#emHeaderText b");
+              if (heading) heading.textContent = updated;
+              const comparison = content.querySelector(".em-spelling-compare");
+              if (comparison) comparison.outerHTML = comparisonHtml(input.wrongAnswer, updated);
+            });
+          }
         }
       }
       return result;

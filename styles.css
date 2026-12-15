@@ -4286,3 +4286,21 @@ body.filter-panel-open {
 }
 .word-card-hide-test-btn:active { transform: scale(.97); }
 .word-card-hide-test-btn:focus-visible { outline: 2px solid #8B5CF6; outline-offset: 2px; }
+.spelling-answer-editor {
+  padding: 12px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+}
+.spelling-answer-editor summary { font-weight: 700; cursor: pointer; }
+.spelling-answer-editor form { margin-top: 10px; }
+.spelling-answer-editor textarea {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  padding: 8px;
+  font: inherit;
+  box-sizing: border-box;
+}
+.spelling-answer-status { font-size: 0.875rem; }
