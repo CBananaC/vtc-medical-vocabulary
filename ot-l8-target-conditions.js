@@ -1,6 +1,7 @@
 (() => {
   const DATASET_PATH = "/data/HHS4851/Occupational-Therapy/L8.json";
-  const RECALL_PART = "10. Name the target condition or difficulty";
+  const SPLINT_RECALL_PART = "10. Target conditions: Splints and orthoses";
+  const AT_RECALL_PART = "11. Target conditions: Other assistive devices";
   const DEVICE_TARGETS = Object.freeze({
     "button hook": "Difficulty fastening buttons because of reduced hand dexterity or one-handed use",
     "wardrobe with moving hanger": "Difficulty reaching clothes on a high wardrobe rail",
@@ -171,7 +172,7 @@
           seen.add(term);
           recallCards.push({
             term: `${device} — target condition`,
-            parts: [RECALL_PART],
+            parts: [target ? SPLINT_RECALL_PART : AT_RECALL_PART],
             spelling_prompt: `What is one target condition or functional difficulty for this device?
 
 ${device}`,
@@ -195,7 +196,7 @@ ${device}`,
     });
     return {
       ...payload,
-      parts: [...new Set([...(payload.parts || []), ...(recallCards.length ? [RECALL_PART] : [])])],
+      parts: [...new Set([...(payload.parts || []), ...recallCards.map(card => card.parts[0])])],
       entries: [...entries, ...recallCards]
     };
   }

@@ -3024,11 +3024,23 @@ function skipCurrentPracticeWord() {
 }
 window.skipCurrentPracticeWord = skipCurrentPracticeWord;
 
+function pronunciationTextForWord(w) {
+  const answer = w?.vtc?.spelling_answer_kind === "ot-target-condition"
+    ? w.vtc.spelling_answers?.[0] : "";
+  return answer || w?.word || "";
+}
+
+function cachedPronunciationMatches(w, entry) {
+  return w?.vtc?.spelling_answer_kind !== "ot-target-condition" ||
+    entry?.audioText === pronunciationTextForWord(w);
+}
+
 async function fetchVtcAudio(w) {
   if (!w?.vtc) return null;
-  if (vtcAudioCache[w.key]) return vtcAudioCache[w.key];
+  const audioText = pronunciationTextForWord(w);
+  if (vtcAudioCache[w.key] && cachedPronunciationMatches(w, vtcAudioCache[w.key])) return vtcAudioCache[w.key];
 
-  const res = await fetch(`/api/audio?text=${encodeURIComponent(w.word)}`);
+  const res = await fetch(`/api/audio?text=${encodeURIComponent(audioText)}`);
   if (!res.ok) {
     let msg = "HTTP " + res.status;
     try { msg = (await res.json()).detail || msg; } catch {}
@@ -3040,6 +3052,7 @@ async function fetchVtcAudio(w) {
   const entry = {
     source: "google-cloud-tts",
     pronunciation: w.vtc.pronunciation || "",
+    audioText,
     audioUrl: data.audioDataUri,
     audioMimeType: data.mimeType || "audio/mpeg",
     definitions: w.vtc.english_definition ? [w.vtc.english_definition] : [],
@@ -3052,7 +3065,9 @@ async function fetchVtcAudio(w) {
 }
 
 function primePracticeAudio(w) {
-  if (!w?.vtc || dictCache[w.key]?.audioUrl || vtcAudioCache[w.key]) return;
+  if (!w?.vtc ||
+      (dictCache[w.key]?.audioUrl && cachedPronunciationMatches(w, dictCache[w.key])) ||
+      (vtcAudioCache[w.key] && cachedPronunciationMatches(w, vtcAudioCache[w.key]))) return;
   fetchVtcAudio(w).catch(err => console.warn("Practice audio prefetch failed:", err));
 }
 
@@ -3064,7 +3079,7 @@ async function playAudioFor(key, sourceBtn) {
   preferBackgroundAudioMixing();
   const w = words.find(x => x.key === key);
   if (!w) return;
-  let entry = dictCache[key];
+  let entry = cachedPronunciationMatches(w, dictCache[key]) ? dictCache[key] : null;
   const btn = sourceBtn || (currentWord && currentWord.key === key ? $("audioBtn") : null);
   if (w.vtc && !entry?.audioUrl) {
     try {
@@ -3195,7 +3210,7 @@ function practicePlayPronunciation(key, sourceBtn) {
     } else {
       const w = words.find(x => x.key === key);
       if (w && typeof speechSynthesis !== "undefined") {
-        const utterance = new SpeechSynthesisUtterance(w.word);
+        const utterance = new SpeechSynthesisUtterance(pronunciationTextForWord(w));
         utterance.lang = "en-US";
         speechSynthesis.cancel();
         speechSynthesis.speak(utterance);
@@ -3230,7 +3245,7 @@ function practicePlayPronunciation(key, sourceBtn) {
     } else {
       const w = words.find(x => x.key === key);
       if (w && typeof speechSynthesis !== "undefined") {
-        const utterance = new SpeechSynthesisUtterance(w.word);
+        const utterance = new SpeechSynthesisUtterance(pronunciationTextForWord(w));
         utterance.lang = "en-US";
         speechSynthesis.cancel();
         speechSynthesis.speak(utterance);
@@ -3281,7 +3296,7 @@ function practicePlayPronunciationAndThen(key, sourceBtn, done) {
 
   try {
     const w = words.find(x => x.key === key);
-    const entry = dictCache[key] || {};
+    const entry = cachedPronunciationMatches(w, dictCache[key]) ? (dictCache[key] || {}) : {};
 
     const audioUrl =
       entry.audio ||
@@ -3469,7 +3484,6 @@ function practiceHintForWord(w) {
 // Use the app's accepted full-form resolver so abbreviation prompts follow the
 // same full-form rule as answer checking.
 function spellingHintForWord(w) {
-  if (w?.vtc?.spelling_answer_kind === "ot-target-condition") return "Name a condition or describe a difficulty that the device is designed to address.";
   if (w?.vtc?.spelling_answer_kind === "degrees") return "Type the number. The degree symbol is optional.";
   if (w?.vtc?.spelling_answer_kind === "palpation") return w.vtc.context;
   let target = String(w?.word || "").trim();
@@ -3485,7 +3499,9 @@ function spellingHintForWord(w) {
   const prefix = count
     ? `${count} ${count === 1 ? "word" : "words"} · Initials: ${initials}`
     : "";
-  const context = practiceHintForWord(w);
+  const context = w?.vtc?.spelling_answer_kind === "ot-target-condition"
+    ? "Initials are for the example answer. Other accepted wording may differ."
+    : practiceHintForWord(w);
   return [prefix, context].filter(Boolean).join("\n\n");
 }
 
@@ -5701,7 +5717,7 @@ setTimeout(() => {
         } else if (Array.isArray(words) && typeof speechSynthesis !== "undefined") {
           const w = words.find(x => x.key === key);
           if (w?.word) {
-            const u = new SpeechSynthesisUtterance(w.word);
+            const u = new SpeechSynthesisUtterance(pronunciationTextForWord(w));
             u.lang = "en-US";
             speechSynthesis.cancel();
             speechSynthesis.speak(u);
