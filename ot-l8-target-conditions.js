@@ -135,78 +135,68 @@
 });
   const sourceFetch = window.fetch.bind(window);
 
-  function recallAnswer(word) {
-    const key = word.key;
-    return Object.hasOwn(TARGET_CONDITIONS, key)
-      ? TARGET_CONDITIONS[key].english
-      : Object.hasOwn(DEVICE_TARGETS, key) ? DEVICE_TARGETS[key] : "";
-  }
-
-  function renderRecall(root, pool, selectedParts) {
-    if (!selectedParts?.some(value => window.vtcFilterTaxonomy.partFilterLabel(value) === RECALL_PART)) return false;
-    const eligible = pool.filter(word => recallAnswer(word) && !isWordHiddenFromTests(word));
-    const queue = sample(eligible, eligible.length);
-    let index = 0;
-
-    function renderQuestion() {
-      const word = queue[index];
-      root.innerHTML = `
-        <div class="pw-page">
-          <div class="pw-hero">
-            <div class="pw-step-label">Occupational Therapy · Lecture 8</div>
-            <div class="pw-title">Target condition recall</div>
-          </div>
-          ${word ? `
-            <div class="game-prompt-label">Question ${index + 1} of ${queue.length} · Name a target condition or difficulty</div>
-            <div class="game-prompt">${escapeHtml(word.word)}</div>
-            <label for="otTargetResponse">Your answer</label>
-            <input class="spell-input" id="otTargetResponse" autocomplete="off" placeholder="Name the condition or difficulty">
-            <div class="pw-section" id="otTargetAnswer" hidden></div>
-          ` : `<div class="pw-count-banner">${queue.length ? "Recall complete" : "No matching study cards"}</div>`}
-          <div class="pw-nav">
-            <button class="pw-btn secondary" type="button" onclick="practiceGoStep(1)">‹ Back</button>
-            ${word ? `<button class="pw-btn primary" id="otTargetNext" type="button">Show answer</button>` : ""}
-          </div>
-        </div>
-      `;
-      if (!word) return;
-      const next = root.querySelector("#otTargetNext");
-      next.onclick = () => {
-        const answer = root.querySelector("#otTargetAnswer");
-        answer.textContent = `Example answer: ${recallAnswer(word)}`;
-        answer.hidden = false;
-        next.textContent = index + 1 === queue.length ? "Finish" : "Next question ›";
-        next.onclick = () => { index++; renderQuestion(); };
-      };
-    }
-    renderQuestion();
-    return true;
-  }
-
-  window.renderOtTargetRecall = renderRecall;
+  const SHORT_ANSWERS = Object.freeze({
+    "button hook": ["Difficulty fastening buttons", "Reduced hand dexterity", "One-handed dressing", "One-handed use"],
+    "wardrobe with moving hanger": ["Difficulty reaching clothes on a high rail", "Difficulty reaching a high wardrobe rail"],
+    "bendable fork": ["Limited wrist or forearm movement", "Limited wrist movement", "Limited forearm movement"],
+    "bendable spoon": ["Limited wrist or forearm movement", "Limited wrist movement", "Limited forearm movement"],
+    "chopsticks with aiding clip": ["Difficulty using chopsticks", "Poor grip or coordination"],
+    "scoop plate": ["Difficulty scooping food with one hand", "One-handed eating"],
+    "liftware steady": ["Hand tremor", "Tremor during self-feeding"],
+    "bath board": ["Difficulty stepping into the bathtub", "Difficulty standing while bathing"],
+    "shower chair": ["Difficulty standing in the shower", "Difficulty standing safely in the shower"],
+    "long-handled comb": ["Limited shoulder movement", "Difficulty reaching the hair"],
+    "wheelchair cushion": ["Risk of pressure injury", "Pressure injury risk"],
+    "blood glucose monitor": ["Diabetes", "Blood glucose monitoring"],
+    "blood pressure monitor": ["Hypertension", "Blood pressure monitoring"],
+    "dynamic splint": ["Tendon injury", "Tendon laceration", "Tendon rupture"],
+    "serial static splint": ["Contracture"],
+    "night splint": ["Contracture"],
+    "coaptation splint": ["Humerus fracture", "Fractured humerus"],
+    "wrist stabilization splint": ["Weak grip due to wrist instability", "Wrist instability", "Wrist muscle weakness"],
+    "thumb positioning splint": ["Weak pinch"],
+    "task-specific splint": ["Difficulty with activities of daily living", "Difficulty with ADLs"]
+  });
 
   function applyTargetConditions(payload) {
     if (!payload || !Array.isArray(payload.entries)) return payload;
-    return {
-      ...payload,
-      parts: [...new Set([...(payload.parts || []), RECALL_PART])],
-      entries: payload.entries.map(entry => {
+    const recallCards = [];
+    const seen = new Set();
+    const entries = payload.entries.map(entry => {
         const term = String(entry?.term || "").trim().toLowerCase();
-        const target = TARGET_CONDITIONS[term];
-        const parts = [...new Set([...(entry.parts || []), RECALL_PART])];
-        if (!target) return Object.hasOwn(DEVICE_TARGETS, term) ? { ...entry, parts } : entry;
+        const target = Object.hasOwn(TARGET_CONDITIONS, term) ? TARGET_CONDITIONS[term] : null;
+        const answer = target?.english || (Object.hasOwn(DEVICE_TARGETS, term) ? DEVICE_TARGETS[term] : "");
+        const device = String(entry?.term || "").trim();
+        if (answer && !seen.has(term)) {
+          seen.add(term);
+          recallCards.push({
+            term: `${device} — target condition`,
+            parts: [RECALL_PART],
+            spelling_prompt: `What is one target condition or functional difficulty for this device?
+
+${device}`,
+            spelling_answer_kind: "ot-target-condition",
+            spelling_answers: [answer, ...(SHORT_ANSWERS[term] || [])],
+            english_definition: `One target condition or difficulty for ${device}: ${answer}.`,
+            traditional_chinese_definition: target?.chinese || ""
+          });
+        }
+        if (!target) return entry;
         const english = String(entry.english_definition || "").replace(/^Target condition: [^.]+\.\s*/, "");
         const chinese = String(entry.traditional_chinese_definition || "").replace(/^目標情況：[^。]+。/, "");
         return {
           ...entry,
-          parts,
           english_definition: `Target condition: ${target.english}. ${english}`,
           traditional_chinese_definition: `目標情況：${target.chinese}。${chinese}`,
           target_condition: target.english,
           ...(term === "ring / figure-8 splint"
             ? { spelling_answers: ["Ring splint", "Figure-8 splint"] } : {})
         };
-      })
+    });
+    return {
+      ...payload,
+      parts: [...new Set([...(payload.parts || []), ...(recallCards.length ? [RECALL_PART] : [])])],
+      entries: [...entries, ...recallCards]
     };
   }
 

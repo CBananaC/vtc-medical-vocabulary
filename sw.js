@@ -1,4 +1,4 @@
-const CACHE_NAME = "ielts-vocab-pwa-v86-20261214-rom-mmt";
+const CACHE_NAME = "ielts-vocab-pwa-v87-20261215-ot-spelling";
 const VOCABULARY_MANIFEST_PATH = "/data/vocabulary-manifest.json";
 
 const APP_SHELL = [
@@ -11,9 +11,9 @@ const APP_SHELL = [
   "/icon-192.png",
   "/icon-512.png",
   "/ot-l8-fallback.js?v=20261210-vocab-import",
-  "/ot-l8-target-conditions.js?v=20261213-target-recall",
+  "/ot-l8-target-conditions.js?v=20261215-ot-spelling",
   "/l9-taxonomy-fix.js?v=20261210-vocab-import",
-  "/app.js?v=20261214-rom-mmt",
+  "/app.js?v=20261215-ot-spelling",
   "/styles.css?v=20261210-vocab-import"
 ];
 
