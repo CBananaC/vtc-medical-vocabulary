@@ -405,6 +405,30 @@
   };
 })();
 </script>
-<script src="/app.js?v=20261219-rom-numeric-keyboard"></script>
+<script>
+(() => {
+  const dataset = {"format_version":"1.0","title":"Transfer Assistance Levels","course_code":"HHS4867","course_short_title":"Movement Science","session_label":"Lecture 15","session_type":"Lecture","session_number":15,"session_code":"L15","parts":["1. Name the level of assistance"],"provenance":{"source_status":"generated_not_verified","note":"Original classroom recall scenarios and paraphrased feedback. This is not a clinical transfer assessment."},"entries":[{"term":"Transfer assistance scenario 01","parts":["1. Name the level of assistance"],"spelling_prompt":"A patient completes a bed-to-chair transfer alone. No one gives instructions, stands by for safety, or touches the patient. What is the level of assistance?","spelling_answer_kind":"transfer-assistance","spelling_answers":["Independent"],"english_definition":"The patient does all the work and requires no caregiver help."},{"term":"Transfer assistance scenario 02","parts":["1. Name the level of assistance"],"spelling_prompt":"A patient does all the work during a transfer. The caregiver stays nearby and gives verbal cues but does not touch the patient. What is the level of assistance?","spelling_answer_kind":"transfer-assistance","spelling_answers":["Stand-by Assistance","Standby Assistance","Stand-by Assist","Standby Assist","Stand-by"],"english_definition":"The caregiver stays close and gives cues without providing physical assistance."},{"term":"Transfer assistance scenario 03","parts":["1. Name the level of assistance"],"spelling_prompt":"A patient does all the work during a transfer. The caregiver keeps a hand on the gait belt for safety, without lifting or taking any of the patient’s weight. What is the level of assistance?","spelling_answer_kind":"transfer-assistance","spelling_answers":["Contact Guarding","Contact Guard","Contact Guarding Assistance","Contact Guard Assistance","CGA"],"english_definition":"The caregiver maintains safety contact but does not physically help move the patient."},{"term":"Transfer assistance scenario 04","parts":["1. Name the level of assistance"],"spelling_prompt":"During a transfer, the patient does 85% of the work and the caregiver physically helps with the remaining 15%. What is the level of assistance?","spelling_answer_kind":"transfer-assistance","spelling_answers":["Minimal Assistance","Minimal Assist","Minimal","Min Assist","Min A"],"english_definition":"The course table describes 75–100% patient participation and up to 25% physical assistance."},{"term":"Transfer assistance scenario 05","parts":["1. Name the level of assistance"],"spelling_prompt":"During a transfer, the patient does 60% of the work and the caregiver physically helps with the remaining 40%. What is the level of assistance?","spelling_answer_kind":"transfer-assistance","spelling_answers":["Moderate Assistance","Moderate Assist","Moderate","Mod Assist","Mod A"],"english_definition":"The course table describes 50–75% patient participation and 25–50% assistance."},{"term":"Transfer assistance scenario 06","parts":["1. Name the level of assistance"],"spelling_prompt":"During a transfer, the patient does 35% of the work and the caregiver physically helps with the remaining 65%. What is the level of assistance?","spelling_answer_kind":"transfer-assistance","spelling_answers":["Maximal Assistance","Maximal Assist","Maximal","Maximum Assistance","Max Assist","Max A"],"english_definition":"The course table describes 25–50% patient participation and 50–75% assistance."},{"term":"Transfer assistance scenario 07","parts":["1. Name the level of assistance"],"spelling_prompt":"A patient cannot contribute to a transfer. A care team uses a mechanical lift and performs the entire transfer. What is the level of assistance?","spelling_answer_kind":"transfer-assistance","spelling_answers":["Dependent","Dependent Assistance","Total Assistance","Total Assist"],"english_definition":"The course table lists 0–25% patient participation. The patient relies on caregivers or equipment for the transfer."}]};
+  const path = "data/HHS4867/Movement-Science/L15.json";
+  const sourceFetch = window.fetch.bind(window);
+  const json = body => new Response(JSON.stringify(body), {
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }
+  });
+  window.fetch = async (input, init) => {
+    const url = new URL(typeof input === "object" && input?.url ? input.url : input, window.location.href);
+    if (url.origin !== window.location.origin) return sourceFetch(input, init);
+    if (url.pathname === "/" + path) return json(dataset);
+    const response = await sourceFetch(input, init);
+    if (url.pathname !== "/data/vocabulary-manifest.json" || !response.ok) return response;
+    const manifest = await response.json();
+    const datasets = Array.isArray(manifest.datasets) ? manifest.datasets : [];
+    if (!datasets.some(item => item?.path === path)) {
+      const { course_code, course_short_title, session_type, session_number, session_code, title } = dataset;
+      datasets.push({ path, course_code, course_short_title, session_type, session_number, session_code, display: title });
+    }
+    return json({ ...manifest, datasets });
+  };
+})();
+</script>
+<script src="/app.js?v=20261219-transfer-assistance"></script>
 </body>
 </html>

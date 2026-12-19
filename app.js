@@ -1796,6 +1796,7 @@ function spellingKeyboardAttrs(w) {
 
 function spellPromptLabelHtml(w, entry) {
   if (w?.vtc?.spelling_answer_kind === "ot-target-condition") return "Type the target condition or difficulty";
+  if (w?.vtc?.spelling_answer_kind === "transfer-assistance") return "Type the level of assistance";
   if (w?.vtc?.spelling_answer_kind === "degrees") return "Type the angle in degrees";
   if (w?.vtc?.spelling_answer_kind === "palpation") return "Type the palpation site or limitation";
   const pos = practicePosLabel(w, entry);
@@ -3957,7 +3958,7 @@ function spellingAnswerMatches(w, answer) {
       .replace(/[\p{P}\p{S}]+/gu, " ").replace(/\b(?:the|a|an)\b/g, " ").replace(/\s+/g, " ").trim();
     return expected.some(value => normalizeSite(value) === normalizeSite(actual));
   }
-  if (w?.vtc?.spelling_answer_kind === "ot-target-condition") {
+  if (["ot-target-condition", "transfer-assistance"].includes(w?.vtc?.spelling_answer_kind)) {
     const normalizeCondition = value => normalizeSpelling(value).normalize("NFKD")
       .replace(/\p{M}/gu, "").replace(/[\p{P}\p{S}]+/gu, " ")
       .replace(/\s+/g, " ").trim();
@@ -6716,8 +6717,9 @@ setTimeout(() => {
         const selected = wizard.filter[dim.key] || [];
         const chips = counts.map(([value, count]) => {
           const safeValue = String(value).replace(/'/g, "\\'");
-          const label = courseValue === "HHS4867::Movement Science" && field === "lecture" && value === "14"
-            ? "14. ROM Angles and MMT Palpation" : value;
+          const label = courseValue === "HHS4867::Movement Science" && field === "lecture"
+            ? ({ "14": "14. ROM Angles and MMT Palpation", "15": "15. Transfer Assistance Levels" })[value] || value
+            : value;
           return `<button class="pw-chip ${selected.includes(value) ? "active" : ""}" onclick="practiceToggleFilter('${dim.key}','${escapeHtml(safeValue)}')">${escapeHtml(label)}<span class="n">${count}</span></button>`;
         }).join("");
         return `
