@@ -1790,6 +1790,10 @@ function practicePosLabel(w, entry) {
   return labels.slice(0, 3).join(", ");
 }
 
+function spellingKeyboardAttrs(w) {
+  return w?.vtc?.spelling_answer_kind === "degrees" ? ' inputmode="numeric"' : "";
+}
+
 function spellPromptLabelHtml(w, entry) {
   if (w?.vtc?.spelling_answer_kind === "ot-target-condition") return "Type the target condition or difficulty";
   if (w?.vtc?.spelling_answer_kind === "degrees") return "Type the angle in degrees";
@@ -3644,7 +3648,7 @@ async function renderSpell(w) {
     <div class="game-prompt-label">${spellPromptLabelHtml(w, null)}</div>
     <div class="game-prompt small">Loading example sentence…</div>
     <div class="game-spell">
-      <input class="spell-input" id="spellInput" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${w?.vtc?.spelling_answer_kind === "ot-target-condition" ? "Type the condition or difficulty…" : "Type full form…"}" disabled />
+      <input class="spell-input" id="spellInput"${spellingKeyboardAttrs(w)} autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${w?.vtc?.spelling_answer_kind === "ot-target-condition" ? "Type the condition or difficulty…" : "Type full form…"}" disabled />
       <button class="game-btn primary" id="checkSpellBtn" disabled>Check</button>
     </div>
   `;
@@ -3670,7 +3674,7 @@ async function renderSpell(w) {
       ${escapeHtml(hint)}
     </div>
     <div class="game-spell">
-      <input class="spell-input" id="spellInput" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${w?.vtc?.spelling_answer_kind === "ot-target-condition" ? "Type the condition or difficulty…" : "Type full form…"}" />
+      <input class="spell-input" id="spellInput"${spellingKeyboardAttrs(w)} autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${w?.vtc?.spelling_answer_kind === "ot-target-condition" ? "Type the condition or difficulty…" : "Type full form…"}" />
       <div style="display:flex;gap:10px;">
         <button class="game-btn secondary" id="spellHintBtn" type="button">Hint</button>
         <button class="game-btn primary" id="checkSpellBtn" type="button">Check</button>
@@ -7770,7 +7774,7 @@ setTimeout(() => {
         ${escapeHtml(hint)}
       </div>
       <div class="game-spell">
-        <input class="spell-input" id="spellInput" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${w?.vtc?.spelling_answer_kind === "ot-target-condition" ? "Type the condition or difficulty…" : "Type full form…"}" />
+        <input class="spell-input" id="spellInput"${spellingKeyboardAttrs(w)} autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${w?.vtc?.spelling_answer_kind === "ot-target-condition" ? "Type the condition or difficulty…" : "Type full form…"}" />
         <div style="display:flex;gap:10px;">
           <button class="game-btn secondary" id="spellHintBtn" type="button">Hint</button>
           <button class="game-btn primary" id="checkSpellBtn" type="button">Check</button>
@@ -12254,7 +12258,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
         ${hintZh ? `<div class="em-practice-zh">${escapeHtml(hintZh)}</div>` : ""}
       </div>
       <div class="game-spell">
-        <input class="spell-input" id="spellInput" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${w?.vtc?.spelling_answer_kind === "ot-target-condition" ? "Type the condition or difficulty…" : "Type full form…"}" />
+        <input class="spell-input" id="spellInput"${spellingKeyboardAttrs(w)} autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${w?.vtc?.spelling_answer_kind === "ot-target-condition" ? "Type the condition or difficulty…" : "Type full form…"}" />
         <div style="display:flex;gap:10px;">
           <button class="game-btn secondary" id="spellHintBtn" type="button">Hint</button>
           <button class="game-btn primary" id="checkSpellBtn" type="button">Check</button>

@@ -1,4 +1,4 @@
-const CACHE_NAME = "ielts-vocab-pwa-v89-20261215-spelling-answer-edit";
+const CACHE_NAME = "ielts-vocab-pwa-v90-20261219-rom-numeric-keyboard";
 const VOCABULARY_MANIFEST_PATH = "/data/vocabulary-manifest.json";
 
 const APP_SHELL = [
@@ -13,7 +13,7 @@ const APP_SHELL = [
   "/ot-l8-fallback.js?v=20261210-vocab-import",
   "/ot-l8-target-conditions.js?v=20261215-ot-hints-audio",
   "/l9-taxonomy-fix.js?v=20261210-vocab-import",
-  "/app.js?v=20261215-spelling-answer-edit",
+  "/app.js?v=20261219-rom-numeric-keyboard",
   "/styles.css?v=20261215-spelling-answer-edit"
 ];
 
