@@ -1,4 +1,4 @@
-const CACHE_NAME = "ielts-vocab-pwa-v91-20261219-transfer-assistance";
+const CACHE_NAME = "ielts-vocab-pwa-v92-20261222-respiratory-vocabulary";
 const VOCABULARY_MANIFEST_PATH = "/data/vocabulary-manifest.json";
 
 const APP_SHELL = [
