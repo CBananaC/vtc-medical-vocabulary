@@ -26333,8 +26333,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   // ---- backend transport ---------------------------------------------------
   function status(){
     return fetch("/api/sync/status", { method:"GET", credentials:"include", cache:"no-store" })
-      .then(function(r){ return r.json().catch(function(){ return {}; }); })
-      .catch(function(){ return { connected:false }; });
+      .then(function(r){
+        if (!r.ok) throw new Error("Sync status HTTP " + r.status);
+        return r.json();
+      });
   }
   function pull(){
     return fetch("/api/sync/pull", { method:"GET", credentials:"include", cache:"no-store", headers:{ "Cache-Control":"no-cache" } })
@@ -26388,7 +26390,14 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     try {
       var g = p.goal || {}, gv2 = g.v2 || {}, gv1 = g.v1 || {};
       var dv2 = (p.daily && p.daily.v2) || {};
-      var daily = Object.keys(dv2).sort().map(function(d){ var r = dv2[d] || {}; return d + ":" + (r.goalMet ? 1 : 0); });
+      // Daily study events matter independently of whether the goal was met.
+      // Sort copies of sets so equivalent merges do not cause repeat uploads.
+      var daily = Object.keys(dv2).sort().map(function(d){
+        var r = dv2[d] || {}, e = r.events || {};
+        return [d, !!r.goalMet,
+          ["meaningKnown","spellingKnown","visualKnown","mastered","meaningLearning","spellingLearning","visualLearning"].map(function(k){ return asArr(e[k]).slice().sort(); }),
+          ["newWordsMastered","practicedWords","sessionIds"].map(function(k){ return asArr(r[k]).slice().sort(); })];
+      });
       var pref = p.preferences || {};
       return JSON.stringify({
         km: Object.keys(p.knownMeaning||{}).sort(),
@@ -26452,7 +26461,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   // Lifecycle triggers (focus/visibility/startup/etc.) fire in bursts; throttle
   // them so we don't hammer the backend with overlapping requests (each of which
   // can fail on a Cloud Run cold start). Real edits are never throttled.
-  var LIFECYCLE = /^(startup|pageshow|visible|oauth-return|window-focus|queued-followup|hidden-flush)$/;
+  var LIFECYCLE = /^(startup|pageshow|visible|oauth-return|window-focus|queued-followup|hidden-flush|periodic)$/;
   var lastSuccessAt = 0;
 
   function isWordSheetOpen(){
@@ -26482,24 +26491,35 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
         return { status:"not-connected", reason:reason };
       }
       var localP = buildPayload(reason || "sync");
-      var localSig = payloadSig(localP);
       return pull().then(function(pr){
         if (pr.pendingAuth) { if (opts.redirect) window.location.href = pr.connectUrl || "/api/google/start"; return { status:"pending-auth" }; }
         var remoteSig = payloadSig(pr.payload);
         var merged = mergePayloads(localP, pr.payload);
         var mergedSig = payloadSig(merged);
-        var downloaded = mergedSig !== localSig;   // cloud added something to this device
         var needUpload = mergedSig !== remoteSig;  // Drive is missing something we have
 
         function finish(finalP){
-          // Only re-apply (and re-render every tab) when the cloud actually
-          // brought new data to this device. A no-op or upload-only sync leaves
-          // local unchanged, so skip the render — this also stops background
-          // syncs from disrupting an open word card / scroll position.
-          if (downloaded) applyPayload(finalP);
-          lastSyncedSig = payloadSig(finalP);
+          // Reconcile the actual server response (including other devices'
+          // writes since our pull) with edits made during the network request.
+          var currentP = buildPayload("sync-finish");
+          var currentSig = payloadSig(currentP);
+          var finalSig = payloadSig(finalP);
+          var combined = mergePayloads(currentP, finalP);
+          var combinedSig = payloadSig(combined);
+          var downloaded = combinedSig !== currentSig;
+          var stillPending = combinedSig !== finalSig;
+          if (downloaded && !manual && (window.game || isWordSheetOpen())) {
+            lsSet(K.PENDING, "1");
+            return {status:"deferred-active-view", reason:reason};
+          }
+          if (downloaded && !applyPayload(combined)) throw new Error("Unable to apply synced data");
+          lastSyncedSig = finalSig;
           lastSuccessAt = Date.now();
-          try { lsSet(K.LAST_SYNC, nowIso()); localStorage.removeItem(K.PENDING); } catch(e){}
+          try {
+            lsSet(K.LAST_SYNC, nowIso());
+            if (stillPending) { lsSet(K.PENDING, "1"); queued = true; }
+            else localStorage.removeItem(K.PENDING);
+          } catch(e){}
           try {
             if (typeof window.refreshOriginalSettingsCloudSync === "function") {
               window.refreshOriginalSettingsCloudSync("clean-sync-complete");
@@ -26514,8 +26534,8 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
           if (downloaded) {
             // Record WHAT was downloaded + whether the apply actually persisted,
             // so a perpetual "Merged" can be diagnosed (e.g. failing localStorage).
-            var diff = diffSigParts(localP, finalP);
-            var afterApply = diffSigParts(buildPayload("post-apply-check"), finalP); // empty if apply stuck
+            var diff = diffSigParts(currentP, combined);
+            var afterApply = diffSigParts(buildPayload("post-apply-check"), combined); // empty if apply stuck
             window.__v6LastDiff = { reason: reason, at: nowIso(), changed: diff, stillDifferentAfterApply: afterApply, ls: lsHealth() };
             console.warn(LOG, "[merged] changed fields:", diff, "| persisted OK:", Object.keys(afterApply).length === 0, "| ls:", window.__v6LastDiff.ls);
           }
@@ -26524,7 +26544,14 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
 
         // Drive already has everything we have -> no push needed.
         if (!needUpload) return finish(merged);
-        return push(merged).then(function(pu){ return finish(pu.payload || merged); });
+        return push(merged).then(function(pu){
+          if (pu.pendingAuth) {
+            lsSet(K.PENDING, "1");
+            if (opts.redirect) window.location.href = pu.connectUrl || "/api/google/start";
+            return {status:"pending-auth"};
+          }
+          return finish(pu.payload || merged);
+        });
       });
     }).catch(function(err){
       console.warn(LOG, "sync failed:", err); try { lsSet(K.PENDING, "1"); } catch(e){}
@@ -26856,6 +26883,16 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   }
 
   window.addEventListener("pageshow", function(){ setTimeout(function(){ doSync("pageshow"); }, 1200); });
+  window.addEventListener("focus", function(){ setTimeout(function(){ doSync("window-focus"); }, 1200); });
+  window.addEventListener("online", function(){ doSync("online"); });
+  // Pull changes made on another device even if this tab stays open.
+  // Do not poll while hidden or during practice; save/visibility triggers
+  // already cover local changes.
+  setInterval(function(){
+    if (document.visibilityState === "visible" && !window.game && !isWordSheetOpen() && navigator.onLine !== false) {
+      doSync("periodic");
+    }
+  }, 60000);
   document.addEventListener("visibilitychange", function(){
     if (document.visibilityState === "visible") setTimeout(function(){ doSync("visible"); }, 1200);
     if (document.visibilityState === "hidden") {

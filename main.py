@@ -3,6 +3,9 @@ import os
 import re
 import secrets
 import time
+import hashlib
+import threading
+from contextlib import contextmanager
 from urllib.parse import urlencode
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1507,45 +1510,125 @@ def _sync_redirect_uri() -> str:
     return GOOGLE_OAUTH_REDIRECT_URI or (_sync_public_base() + "/api/google/callback")
 
 
-def _sync_load_store() -> Dict[str, Any]:
-    if CLOUD_SYNC_BUCKET:
-        try:
-            from google.cloud import storage
-            client = storage.Client()
-            blob = client.bucket(CLOUD_SYNC_BUCKET).blob(CLOUD_SYNC_TOKEN_BLOB)
-            if not blob.exists():
-                return {"users": {}, "pendingStates": {}}
-            return json.loads(blob.download_as_text(encoding="utf-8") or "{}")
-        except Exception as e:
-            print("Cloud sync token store GCS load failed:", e)
-            return {"users": {}, "pendingStates": {}}
+# A Cloud Run instance's writable filesystem is ephemeral. In production the
+# existing private GCS bucket holds the shared token store. Never treat an
+# unavailable or corrupt store as an empty store.
+_sync_local_store_lock = threading.RLock()
+_sync_local_merge_lock = threading.RLock()
 
-    if BACKEND_SYNC_LOCAL_TOKEN_PATH.exists():
-        try:
-            return json.loads(BACKEND_SYNC_LOCAL_TOKEN_PATH.read_text(encoding="utf-8") or "{}")
-        except Exception:
-            return {"users": {}, "pendingStates": {}}
+
+def _sync_empty_store():
     return {"users": {}, "pendingStates": {}}
 
 
-def _sync_save_store(store: Dict[str, Any]) -> None:
-    store.setdefault("users", {})
-    store.setdefault("pendingStates", {})
+def _sync_parse_store(raw):
+    store = json.loads(raw)
+    if not isinstance(store, dict):
+        raise RuntimeError("Invalid sync token store")
+    for key in ("users", "pendingStates"):
+        if key in store and not isinstance(store[key], dict):
+            raise RuntimeError("Invalid sync token store")
+        store.setdefault(key, {})
+    return store
 
+
+def _sync_bucket():
+    from google.cloud import storage
+    return storage.Client().bucket(CLOUD_SYNC_BUCKET)
+
+
+def _sync_read_gcs_store():
+    from google.api_core.exceptions import NotFound, PreconditionFailed
+    for _ in range(8):
+        blob = _sync_bucket().blob(CLOUD_SYNC_TOKEN_BLOB)
+        try:
+            blob.reload(timeout=10)
+        except NotFound:
+            return _sync_empty_store(), 0, blob
+        generation = int(blob.generation)
+        try:
+            raw = blob.download_as_text(encoding="utf-8", if_generation_match=generation, timeout=10)
+            return _sync_parse_store(raw), generation, blob
+        except (NotFound, PreconditionFailed):
+            continue
+    raise RuntimeError("Sync token store is busy; retry")
+
+
+def _sync_load_store() -> Dict[str, Any]:
     if CLOUD_SYNC_BUCKET:
-        from google.cloud import storage
-        client = storage.Client()
-        blob = client.bucket(CLOUD_SYNC_BUCKET).blob(CLOUD_SYNC_TOKEN_BLOB)
-        blob.upload_from_string(
-            json.dumps(store, ensure_ascii=False, indent=2),
-            content_type="application/json",
-        )
-        return
+        return _sync_read_gcs_store()[0]
+    with _sync_local_store_lock:
+        if BACKEND_SYNC_LOCAL_TOKEN_PATH.exists():
+            return _sync_parse_store(BACKEND_SYNC_LOCAL_TOKEN_PATH.read_text(encoding="utf-8"))
+        return _sync_empty_store()
 
-    BACKEND_SYNC_LOCAL_TOKEN_PATH.write_text(
-        json.dumps(store, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+
+def _sync_mutate_store(mutator):
+    if CLOUD_SYNC_BUCKET:
+        from google.api_core.exceptions import PreconditionFailed, Conflict
+        for attempt in range(8):
+            store, generation, blob = _sync_read_gcs_store()
+            result = mutator(store)
+            try:
+                blob.upload_from_string(
+                    json.dumps(store, ensure_ascii=False, indent=2),
+                    content_type="application/json",
+                    if_generation_match=generation, timeout=10,
+                )
+                return result
+            except (PreconditionFailed, Conflict):
+                time.sleep(min(0.025 * (2 ** attempt), 0.5))
+        raise RuntimeError("Sync token store is busy; retry")
+    with _sync_local_store_lock:
+        store = _sync_load_store()
+        result = mutator(store)
+        tmp = BACKEND_SYNC_LOCAL_TOKEN_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, BACKEND_SYNC_LOCAL_TOKEN_PATH)
+        return result
+
+
+@contextmanager
+def _sync_user_merge_lock(email):
+    """Serialize Drive read/merge/write and file creation for each account,
+    including requests handled by different Cloud Run instances."""
+    if not CLOUD_SYNC_BUCKET:
+        with _sync_local_merge_lock:
+            yield
+        return
+    from google.api_core.exceptions import NotFound, PreconditionFailed, Conflict
+    key = hashlib.sha256(email.encode("utf-8")).hexdigest()
+    bucket = _sync_bucket()
+    name = CLOUD_SYNC_TOKEN_BLOB + ".locks/" + key
+    deadline = time.monotonic() + 15
+    generation = None
+    while time.monotonic() < deadline:
+        blob = bucket.blob(name)
+        try:
+            blob.upload_from_string("locked", if_generation_match=0, timeout=10)
+            generation = int(blob.generation)
+            break
+        except (PreconditionFailed, Conflict):
+            # Reclaim an abandoned lock only after the maximum request window.
+            try:
+                blob.reload(timeout=10)
+                if blob.updated and (datetime.now(timezone.utc) - blob.updated).total_seconds() > 600:
+                    blob.delete(if_generation_match=int(blob.generation), timeout=10)
+            except (NotFound, PreconditionFailed):
+                pass
+            time.sleep(0.4)
+    if generation is None:
+        raise RuntimeError("Another device is syncing; please retry")
+    try:
+        yield
+    finally:
+        try:
+            bucket.blob(name).delete(if_generation_match=generation, timeout=10)
+        except (NotFound, PreconditionFailed):
+            pass
+        except Exception:
+            # A completed Drive write is still successful; the lease can expire.
+            app.logger.warning("Unable to release cloud sync lock")
 
 
 def _sync_signer():
@@ -1593,15 +1676,15 @@ def _sync_get_user_record(email: str) -> Optional[Dict[str, Any]]:
 
 def _sync_store_user_record(email: str, patch: Dict[str, Any]) -> Dict[str, Any]:
     email = email.strip().lower()
-    store = _sync_load_store()
-    users = store.setdefault("users", {})
-    cur = users.get(email, {})
-    cur.update(patch)
-    cur["email"] = email
-    cur["updatedAt"] = _sync_now_iso()
-    users[email] = cur
-    _sync_save_store(store)
-    return cur
+    def mutate(store):
+        users = store.setdefault("users", {})
+        cur = dict(users.get(email) or {})
+        cur.update(patch)
+        cur["email"] = email
+        cur["updatedAt"] = _sync_now_iso()
+        users[email] = cur
+        return cur
+    return _sync_mutate_store(mutate)
 
 
 def _sync_require_user() -> Tuple[str, Dict[str, Any]]:
@@ -1628,7 +1711,13 @@ def _sync_refresh_access_token(email: str, rec: Dict[str, Any]) -> str:
         timeout=25,
     )
     if not resp.ok:
-        raise RuntimeError(f"Google token refresh failed: {resp.status_code} {resp.text[:300]}")
+        try:
+            invalid_grant = resp.json().get("error") == "invalid_grant"
+        except Exception:
+            invalid_grant = False
+        if invalid_grant:
+            raise PermissionError("Google Drive connection expired; reconnect your account")
+        raise RuntimeError(f"Google token refresh failed: {resp.status_code}")
     data = resp.json()
     return data["access_token"]
 
@@ -1666,10 +1755,10 @@ def _sync_drive_get(access_token: str, file_id: str) -> Dict[str, Any]:
     )
     if not resp.ok:
         raise RuntimeError(f"Drive get failed: {resp.status_code} {resp.text[:300]}")
-    try:
-        return resp.json()
-    except Exception:
-        return {}
+    payload = resp.json()
+    if not isinstance(payload, dict):
+        raise RuntimeError("Google Drive backup is not a JSON object")
+    return payload
 
 
 def _sync_drive_create(access_token: str, payload: Dict[str, Any], name: str = "") -> Dict[str, Any]:
@@ -1924,14 +2013,14 @@ def api_google_start():
         return jsonify({"detail": "GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET not configured"}), 500
 
     state = secrets.token_urlsafe(24)
-    store = _sync_load_store()
-    pending = store.setdefault("pendingStates", {})
-    pending[state] = {"createdAt": int(time.time())}
-    cutoff = int(time.time()) - 600
-    for k in list(pending.keys()):
-        if int(pending.get(k, {}).get("createdAt", 0)) < cutoff:
-            pending.pop(k, None)
-    _sync_save_store(store)
+    def add_state(store):
+        pending = store.setdefault("pendingStates", {})
+        pending[state] = {"createdAt": int(time.time())}
+        cutoff = int(time.time()) - 600
+        for k in list(pending.keys()):
+            if int(pending.get(k, {}).get("createdAt", 0)) < cutoff:
+                pending.pop(k, None)
+    _sync_mutate_store(add_state)
 
     params = {
         "client_id": GOOGLE_OAUTH_CLIENT_ID,
@@ -1953,12 +2042,12 @@ def api_google_callback():
     if not code or not state:
         return jsonify({"detail": "Missing OAuth code/state"}), 400
 
-    store = _sync_load_store()
-    pending = store.setdefault("pendingStates", {})
-    if state not in pending:
+    def consume_state(store):
+        pending = store.setdefault("pendingStates", {})
+        entry = pending.pop(state, None)
+        return bool(entry and int(entry.get("createdAt", 0)) >= int(time.time()) - 600)
+    if not _sync_mutate_store(consume_state):
         return jsonify({"detail": "Invalid or expired OAuth state"}), 400
-    pending.pop(state, None)
-    _sync_save_store(store)
 
     token_resp = requests.post(
         GOOGLE_TOKEN_URL,
@@ -2021,11 +2110,7 @@ def api_sync_status():
 
 @app.post("/api/sync/disconnect")
 def api_sync_disconnect():
-    email = _sync_signed_email_from_cookie()
-    if email:
-        store = _sync_load_store()
-        (store.get("users") or {}).pop(email, None)
-        _sync_save_store(store)
+    # Disconnect this browser only, not every device using the same account.
     resp = make_response(jsonify({"ok": True, "connected": False}))
     _sync_clear_user_cookie(resp)
     return resp
@@ -2315,28 +2400,32 @@ def api_sync_merge():
         body = request.get_json(silent=True) or {}
         local_payload = body.get("payload") or body
 
-        remote, file, access_token = _sync_get_remote_payload_and_file(email, rec)
+        with _sync_user_merge_lock(email):
+            # Read the latest record after acquiring the lock: another device
+            # may have created the Drive file or refreshed account credentials.
+            email, rec = _sync_require_user()
+            remote, file, access_token = _sync_get_remote_payload_and_file(email, rec)
 
-        # Clean v6 path: union-merge local with whatever is on Drive, write back.
-        merged = _v6_merge(local_payload, remote or {})
-        merged["syncInfo"] = {
-            "knownMeaningCount": len(merged.get("knownMeaning") or {}),
-            "knownSpellingCount": len(merged.get("knownSpelling") or {}),
-            "knownVisualCount": sum(1 for row in (merged.get("progress") or {}).values() if _v6_is_obj(row) and row.get("_whoamiKnown")),
-            "learningCount": len(merged.get("progress") or {}),
-            "sessionCount": len((merged.get("practice") or {}).get("sessions") or []),
-            "lifetimeSessions": (merged.get("practice") or {}).get("lifetimeSessions"),
-            "schemaVersion": 6,
-        }
+            # Clean v6 path: union-merge local with whatever is on Drive, write back.
+            merged = _v6_merge(local_payload, remote or {})
+            merged["syncInfo"] = {
+                "knownMeaningCount": len(merged.get("knownMeaning") or {}),
+                "knownSpellingCount": len(merged.get("knownSpelling") or {}),
+                "knownVisualCount": sum(1 for row in (merged.get("progress") or {}).values() if _v6_is_obj(row) and row.get("_whoamiKnown")),
+                "learningCount": len(merged.get("progress") or {}),
+                "sessionCount": len((merged.get("practice") or {}).get("sessions") or []),
+                "lifetimeSessions": (merged.get("practice") or {}).get("lifetimeSessions"),
+                "schemaVersion": 6,
+            }
 
-        if not file:
-            created = _sync_drive_create(access_token, merged)
-            _sync_store_user_record(email, {"driveFileId": created.get("id", "")})
-            file = created
-        else:
-            _sync_drive_update(access_token, file["id"], merged)
+            if not file:
+                created = _sync_drive_create(access_token, merged)
+                _sync_store_user_record(email, {"driveFileId": created.get("id", "")})
+                file = created
+            else:
+                _sync_drive_update(access_token, file["id"], merged)
 
-        return jsonify({"ok": True, "status": "backend-merged-v6", "payload": merged, "file": file})
+            return jsonify({"ok": True, "status": "backend-merged-v6", "payload": merged, "file": file})
     except PermissionError as e:
         return jsonify({"ok": False, "detail": str(e), "connectUrl": "/api/google/start"}), 401
     except Exception as e:
