@@ -2650,15 +2650,8 @@ function trimPronunciationCaches() {
 
 function releaseInlineAudio(audio) {
   if (!audio) return;
-  const route = practicePronunciationAudioRoutes.get(audio);
-  if (route) {
-    [route.source, route.gain, route.compressor].forEach(node => {
-      try { node.disconnect(); } catch {}
-    });
-    practicePronunciationAudioRoutes.delete(audio);
-  }
   inlineAudioPlayers.delete(audio);
-  try { audio.pause(); audio.removeAttribute("src"); audio.load(); } catch {}
+  audio.dispose();
   if (currentAudio === audio) currentAudio = null;
   if (window.currentAudio === audio) window.currentAudio = null;
 }
@@ -2680,7 +2673,6 @@ function releasePracticeResources() {
 const practicePronunciationVolumeStorageKey = "vtc_vocab_test_pronunciation_volume_v1";
 const practicePronunciationVolumeMin = 0.1;
 const practicePronunciationVolumeMax = 4;
-const practicePronunciationAudioRoutes = new WeakMap();
 const practiceTestPronunciationCache = new Map();
 let practicePronunciationVolume = 1;
 let practicePronunciationAudioContext = null;
@@ -2705,59 +2697,132 @@ function preparePracticePronunciationAudio() {
     if (!practicePronunciationAudioContext && AudioContextConstructor) {
       practicePronunciationAudioContext = new AudioContextConstructor();
     }
-    if (practicePronunciationAudioContext?.state === "suspended") {
+    if (practicePronunciationAudioContext && practicePronunciationAudioContext.state !== "running") {
       practicePronunciationAudioContext.resume().catch(() => {});
     }
   } catch (e) {}
   return practicePronunciationAudioContext;
 }
 
-function practiceAudioSourceSupportsBoost(audio) {
-  const source = String(audio?.currentSrc || audio?.src || "");
-  if (/^data:audio\//i.test(source)) return true;
-  try {
-    return new URL(source, window.location.href).origin === window.location.origin;
-  } catch (e) {
-    return false;
-  }
-}
-
 function practiceAudioUrlSupportsBoost(url) {
-  return practiceAudioSourceSupportsBoost({ src: String(url || ""), currentSrc: String(url || "") });
-}
-
-function configurePracticePronunciationAudio(audio) {
-  if (!audio) return false;
-  preferBackgroundAudioMixing();
-  const context = preparePracticePronunciationAudio();
-  if (!context || !practiceAudioSourceSupportsBoost(audio)) {
-    audio.volume = Math.min(1, practicePronunciationVolume);
+  if (/^data:audio\//i.test(String(url || ""))) return true;
+  try {
+    return new URL(url, window.location.href).origin === window.location.origin;
+  } catch (e) {
     return false;
   }
-  try {
-    let route = practicePronunciationAudioRoutes.get(audio);
-    if (!route) {
-      const source = context.createMediaElementSource(audio);
-      const gain = context.createGain();
-      const compressor = context.createDynamicsCompressor();
-      compressor.threshold.value = -4;
-      compressor.knee.value = 4;
-      compressor.ratio.value = 10;
-      compressor.attack.value = 0.004;
-      compressor.release.value = 0.14;
-      source.connect(gain);
-      gain.connect(compressor);
-      compressor.connect(context.destination);
-      route = { source, gain, compressor };
-      practicePronunciationAudioRoutes.set(audio, route);
+}
+
+// Decode TTS into an AudioBuffer instead of creating an HTMLMediaElement.
+// On iOS, even a silent media element or one connected to a Web Audio graph
+// can take exclusive media focus. Buffer sources remain in the ambient
+// Web Audio session and do not register as a media player.
+class AmbientPronunciationPlayer extends EventTarget {
+  constructor(url, word) {
+    super();
+    this.src = url;
+    this.word = word;
+    this.inPractice = practiceTestAudioIsOpen();
+    this.stopped = false;
+    this.currentTime = 0;
+    this.controller = new AbortController();
+    this.source = null;
+    this.gain = null;
+    this.compressor = null;
+  }
+
+  async decode(context, url) {
+    const response = await fetch(url, { signal: this.controller.signal });
+    if (!response.ok) throw new Error("Pronunciation audio could not be loaded");
+    const data = await response.arrayBuffer();
+    return new Promise((resolve, reject) => context.decodeAudioData(data, resolve, reject));
+  }
+
+  async play() {
+    try {
+      if (this.stopped) return;
+      const context = preparePracticePronunciationAudio();
+      if (!context) throw new Error("Mixable Web Audio is not available");
+      let buffer;
+      try {
+        buffer = await this.decode(context, this.src);
+      } catch (err) {
+        if (this.stopped || !this.word || practiceAudioUrlSupportsBoost(this.src)) throw err;
+        // Dictionary URLs can be cross-origin and disallow decoding. Use the
+        // existing Google TTS endpoint for the same word rather than taking
+        // exclusive audio focus with an HTML media element.
+        const generated = await fetchPracticeTestPronunciation(this.word);
+        if (this.stopped) return;
+        if (!generated?.audioUrl) throw err;
+        buffer = await this.decode(context, generated.audioUrl);
+      }
+      if (this.stopped) return;
+      preferBackgroundAudioMixing();
+      if (context.state !== "running") {
+        let timer;
+        try {
+          await Promise.race([
+            context.resume(),
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error("Tap the speaker to enable audio")), 2000);
+            })
+          ]);
+        } finally { clearTimeout(timer); }
+      }
+      if (this.stopped) return;
+      if (context.state !== "running") throw new Error("Audio context is not running");
+      this.source = context.createBufferSource();
+      this.source.buffer = buffer;
+      this.gain = context.createGain();
+      this.gain.gain.value = this.inPractice ? practicePronunciationVolume : 1;
+      this.compressor = context.createDynamicsCompressor();
+      this.compressor.threshold.value = -4;
+      this.compressor.knee.value = 4;
+      this.compressor.ratio.value = 10;
+      this.compressor.attack.value = 0.004;
+      this.compressor.release.value = 0.14;
+      this.source.connect(this.gain);
+      this.gain.connect(this.compressor);
+      this.compressor.connect(context.destination);
+      this.source.onended = () => {
+        if (!this.stopped) this.notify("ended");
+      };
+      this.source.start();
+    } catch (err) {
+      if (!this.stopped) {
+        this.notify("error");
+        throw err;
+      }
     }
-    route.gain.gain.setTargetAtTime(practicePronunciationVolume, context.currentTime, 0.015);
-    audio.volume = 1;
-    if (context.state === "suspended") context.resume().catch(() => {});
-    return true;
-  } catch (e) {
-    audio.volume = Math.min(1, practicePronunciationVolume);
-    return false;
+  }
+
+  notify(type) {
+    const event = new Event(type);
+    // Match the listener and onended/onerror interfaces used by practice.
+    this.dispatchEvent(event);
+    if (typeof this["on" + type] === "function") this["on" + type](event);
+  }
+
+  setVolume(value) {
+    if (this.inPractice && this.gain && practicePronunciationAudioContext) {
+      this.gain.gain.setTargetAtTime(value, practicePronunciationAudioContext.currentTime, 0.015);
+    }
+  }
+
+  pause() { this.dispose(); }
+
+  dispose() {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.controller.abort();
+    if (this.source) {
+      this.source.onended = null;
+      try { this.source.stop(); } catch {}
+    }
+    [this.source, this.gain, this.compressor].forEach(node => {
+      try { node?.disconnect(); } catch {}
+    });
+    this.source = this.gain = this.compressor = null;
   }
 }
 
@@ -2766,10 +2831,8 @@ function syncPracticePronunciationVolumeUi() {
   const output = document.getElementById("practicePronunciationVolumeOutput");
   const panel = document.getElementById("practicePronunciationVolumePanel");
   const button = document.getElementById("gameSoundToggle");
-  const activeAudio = window.currentAudio || currentAudio;
   const contextAvailable = !!(window.AudioContext || window.webkitAudioContext);
-  const max = activeAudio && (!contextAvailable || !practiceAudioSourceSupportsBoost(activeAudio))
-    ? 1 : practicePronunciationVolumeMax;
+  const max = contextAvailable ? practicePronunciationVolumeMax : 1;
   const visibleValue = Math.min(practicePronunciationVolume, max);
   if (slider) {
     slider.max = String(max);
@@ -2784,16 +2847,7 @@ function setPracticePronunciationVolume(value) {
   if (!Number.isFinite(parsed)) return;
   practicePronunciationVolume = Math.max(practicePronunciationVolumeMin, Math.min(practicePronunciationVolumeMax, parsed));
   try { localStorage.setItem(practicePronunciationVolumeStorageKey, String(practicePronunciationVolume)); } catch (e) {}
-  const activeAudios = new Set([currentAudio, window.currentAudio].filter(Boolean));
-  activeAudios.forEach(audio => {
-    const route = practicePronunciationAudioRoutes.get(audio);
-    if (route && practicePronunciationAudioContext) {
-      route.gain.gain.setTargetAtTime(practicePronunciationVolume, practicePronunciationAudioContext.currentTime, 0.015);
-      audio.volume = 1;
-    } else if (practiceTestAudioIsOpen()) {
-      configurePracticePronunciationAudio(audio);
-    }
-  });
+  inlineAudioPlayers.forEach(audio => audio.setVolume(practicePronunciationVolume));
   syncPracticePronunciationVolumeUi();
 }
 
@@ -2852,9 +2906,13 @@ window.cancelPracticeAudioButtonHold = cancelPracticeAudioButtonHold;
 window.handlePracticeAudioToggleClick = handlePracticeAudioToggleClick;
 window.closePracticePronunciationVolumePanel = closePracticePronunciationVolumePanel;
 
-document.addEventListener("pointerdown", () => {
-  if (practiceTestAudioIsOpen()) preparePracticePronunciationAudio();
-}, true);
+// Unlock/resume Web Audio while handling a real user gesture. Never play a
+// silent HTMLAudioElement to unlock autoplay: it can interrupt other apps.
+for (const eventName of ["pointerdown", "touchend", "click", "keydown"]) {
+  document.addEventListener(eventName, () => {
+    if (practicePronunciationAudioContext?.state !== "running") preparePracticePronunciationAudio();
+  }, true);
+}
 
 async function fetchPracticeTestPronunciation(w) {
   if (!w?.word) return null;
@@ -2896,21 +2954,14 @@ async function practicePronunciationUrlForTest(w, url) {
   }
 }
 
-function createInlineAudio(url) {
+function createInlineAudio(url, word) {
   preferBackgroundAudioMixing();
-  // One pronunciation player at a time; paused Web Audio sources must also
-  // be disconnected so the context cannot retain every earlier clip.
   [...inlineAudioPlayers].forEach(releaseInlineAudio);
-  const audio = document.createElement("audio");
+  const audio = new AmbientPronunciationPlayer(url, word);
   inlineAudioPlayers.add(audio);
   const release = () => releaseInlineAudio(audio);
   audio.addEventListener("ended", release, { once: true });
   audio.addEventListener("error", release, { once: true });
-  audio.src = url;
-  audio.preload = "auto";
-  audio.playsInline = true;
-  audio.setAttribute("playsinline", "");
-  if (practiceTestAudioIsOpen()) configurePracticePronunciationAudio(audio);
   return audio;
 }
 
@@ -2931,21 +2982,7 @@ function activePracticeGame() {
 }
 
 function stopPracticeAudio() {
-  try {
-    if (currentAudio) {
-      currentAudio.pause();
-      currentAudio.currentTime = 0;
-    }
-  } catch (e) {}
-  try {
-    if (window.currentAudio && window.currentAudio !== currentAudio) {
-      window.currentAudio.pause();
-      window.currentAudio.currentTime = 0;
-    }
-  } catch (e) {}
-  try {
-    if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
-  } catch (e) {}
+  [...inlineAudioPlayers].forEach(releaseInlineAudio);
 }
 
 function hideWordFromTests(wordOrKey) {
@@ -3140,7 +3177,7 @@ async function playAudioFor(key, sourceBtn) {
   if (window.currentAudio && window.currentAudio !== currentAudio) {
     try { window.currentAudio.pause(); } catch (e) { }
   }
-  currentAudio = createInlineAudio(audioUrl);
+  currentAudio = createInlineAudio(audioUrl, w);
   window.currentAudio = currentAudio;
   syncPracticePronunciationVolumeUi();
   const activeBtn = btn || $("audioBtn");
@@ -3218,14 +3255,6 @@ function practicePlayPronunciation(key, sourceBtn) {
   try {
     if (typeof playAudioFor === "function") {
       playAudioFor(key, sourceBtn || null);
-    } else {
-      const w = words.find(x => x.key === key);
-      if (w && typeof speechSynthesis !== "undefined") {
-        const utterance = new SpeechSynthesisUtterance(pronunciationTextForWord(w));
-        utterance.lang = "en-US";
-        speechSynthesis.cancel();
-        speechSynthesis.speak(utterance);
-      }
     }
   } catch (err) {
     console.warn("Practice pronunciation failed:", err);
@@ -3253,14 +3282,6 @@ function practicePlayPronunciation(key, sourceBtn) {
   try {
     if (typeof playAudioFor === "function") {
       playAudioFor(key, sourceBtn || null);
-    } else {
-      const w = words.find(x => x.key === key);
-      if (w && typeof speechSynthesis !== "undefined") {
-        const utterance = new SpeechSynthesisUtterance(pronunciationTextForWord(w));
-        utterance.lang = "en-US";
-        speechSynthesis.cancel();
-        speechSynthesis.speak(utterance);
-      }
     }
   } catch (err) {
     console.warn("Practice pronunciation failed:", err);
@@ -3321,7 +3342,7 @@ function practicePlayPronunciationAndThen(key, sourceBtn, done) {
     if (audioUrl) {
       (async () => {
         const playableUrl = await practicePronunciationUrlForTest(w, audioUrl);
-        const audio = createInlineAudio(playableUrl);
+        const audio = createInlineAudio(playableUrl, w);
         currentAudio = audio;
         window.currentAudio = audio;
         syncPracticePronunciationVolumeUi();
@@ -5818,14 +5839,6 @@ setTimeout(() => {
           playAudio();
         } else if (btn) {
           btn.click();
-        } else if (Array.isArray(words) && typeof speechSynthesis !== "undefined") {
-          const w = words.find(x => x.key === key);
-          if (w?.word) {
-            const u = new SpeechSynthesisUtterance(pronunciationTextForWord(w));
-            u.lang = "en-US";
-            speechSynthesis.cancel();
-            speechSynthesis.speak(u);
-          }
         }
       } catch (err) {
         console.warn("Info panel autoplay failed:", err);
@@ -10427,7 +10440,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     const collegiateAudio = (window.dictCache && window.dictCache[word.key] && window.dictCache[word.key].audio) || "";
     const audioUrl = (easyEntry && easyEntry.audio) || collegiateAudio || "";
     audioBtn.disabled = !audioUrl;
-    audioBtn.onclick = () => { if (audioUrl) { try { createInlineAudio(audioUrl).play(); } catch (e) {} } };
+    audioBtn.onclick = () => { if (audioUrl) { createInlineAudio(audioUrl, word).play().catch(() => toast("Audio failed")); } };
 
     // Render content
     const pron = (easyEntry && easyEntry.pronunciation) || (window.dictCache && window.dictCache[word.key] && window.dictCache[word.key].pronunciation) || "";
@@ -12369,7 +12382,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   }
 
   // Play the real dictionary audio and call done only when it ends/errors.
-  // If no audio exists, fallback to speechSynthesis and wait for speech end.
+  // If no cached audio exists, use the existing pronunciation fetch path.
   window.practicePlayPronunciationAndThen = function(key, sourceBtn, done) {
     let finished = false;
 
@@ -12416,7 +12429,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
 
         (async () => {
           const playableUrl = await practicePronunciationUrlForTest(w, audioUrl);
-          const audio = createInlineAudio(playableUrl);
+          const audio = createInlineAudio(playableUrl, w);
           currentAudio = audio;
           window.currentAudio = audio;
           syncPracticePronunciationVolumeUi();
@@ -15876,7 +15889,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     audioBtn.disabled = !(audioUrl || word.vtc);
     audioBtn.onclick = () => {
       if (audioUrl) {
-        try { createInlineAudio(audioUrl).play(); } catch {}
+        createInlineAudio(audioUrl, word).play().catch(() => toast("Audio failed"));
       } else if (typeof playAudioFor === "function") {
         playAudioFor(word.key, audioBtn);
       }
@@ -16442,7 +16455,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
           audioBtn.onclick = () => {
             const audioUrl = entry?.audio || entry?.audioUrl || "";
             if (audioUrl) {
-              try { createInlineAudio(audioUrl).play(); } catch {}
+              createInlineAudio(audioUrl, w).play().catch(() => toast("Audio failed"));
             } else if (typeof playAudioFor === "function") {
               playAudioFor(w.key, audioBtn);
             }
@@ -18998,7 +19011,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
         if (url) {
           try {
             if (typeof currentAudio !== "undefined" && currentAudio) currentAudio.pause();
-            currentAudio = createInlineAudio(url);
+            currentAudio = createInlineAudio(url, currentWord);
             btn.classList.add("playing");
             currentAudio.addEventListener("ended", () => btn.classList.remove("playing"));
             currentAudio.addEventListener("error", () => btn.classList.remove("playing"));
@@ -26688,23 +26701,6 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   window.syncNow = function(){ return doSync("legacy-syncNow", { redirect:true }); };
   window.backendSyncFromSettings = syncNowFromSettings;
   window.runExplicitPreferenceSync = function(){ scheduleSync("preference-change", 600); return Promise.resolve({ status:"scheduled-v6" }); };
-
-  // Unlock iOS audio on the first user gesture so programmatic pronunciation
-  // playback (incl. the autoplay observer) is allowed afterwards.
-  (function(){
-    var unlocked = false;
-    function unlock(){
-      if (unlocked) return; unlocked = true;
-      try {
-        var a = new Audio("data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=");
-        a.volume = 0; var p = a.play(); if (p && p.catch) p.catch(function(){});
-      } catch(e){}
-      document.removeEventListener("touchend", unlock, true);
-      document.removeEventListener("click", unlock, true);
-    }
-    document.addEventListener("touchend", unlock, true);
-    document.addEventListener("click", unlock, true);
-  })();
 
   console.log(LOG, "clean sync v6 installed.");
 })();
