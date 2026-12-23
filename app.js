@@ -506,8 +506,12 @@ function safeLocalSet(key, value) {
   }
 }
 
+// Hidden test preferences belong to one exact course / session / part.
+function hiddenWordKey(wordOrKey) {
+  return normalizeKey(typeof wordOrKey === "object" ? wordOrKey?.key || wordOrKey?.word : wordOrKey);
+}
 function normalizeHiddenTestWords(value) {
-  const result = {};
+  const result = Object.create(null);
   const source = value && typeof value === "object" ? value : {};
   const entries = Array.isArray(source)
     ? source.map(term => [normalizeKey(term), { term: String(term || "") }])
@@ -515,12 +519,18 @@ function normalizeHiddenTestWords(value) {
   for (const [rawKey, rawValue] of entries) {
     const key = normalizeKey(rawKey);
     if (!key || rawValue === false || rawValue == null) continue;
-    const term = typeof rawValue === "string"
-      ? rawValue
-      : String(rawValue?.term || words.find(word => word.key === key)?.word || rawKey || key);
-    result[key] = {
-      term: term.trim() || key,
-      hiddenAt: String(rawValue?.hiddenAt || "")
+    const term = typeof rawValue === "string" ? rawValue : String(rawValue?.term || rawKey || key);
+    const scopes = Object.create(null);
+    for (const [id, scope] of Object.entries(rawValue?.scopes || {})) {
+      if (scope && typeof scope.label === "string" && id.startsWith("[")) {
+        scopes[id] = { label: scope.label, hiddenAt: String(scope.hiddenAt || "") };
+      }
+    }
+    // Older global hides have no information about which part was intended.
+    // Keep a reviewable record, but don't exclude the word in every part.
+    const legacy = rawValue?.legacy === true || !Object.prototype.hasOwnProperty.call(Object(rawValue), "scopes");
+    if (legacy || Object.keys(scopes).length) result[key] = {
+      term: term.trim() || key, scopes, legacy, hiddenAt: String(rawValue?.hiddenAt || "")
     };
   }
   return result;
@@ -530,64 +540,108 @@ function saveHiddenTestWords() {
   return safeLocalSet(LS.HIDDEN_TEST_WORDS, JSON.stringify(hiddenTestWords));
 }
 
-function isWordHiddenFromTests(wordOrKey) {
-  const raw = wordOrKey && typeof wordOrKey === "object"
-    ? (wordOrKey.key || wordOrKey.word || "")
-    : wordOrKey;
-  const key = normalizeKey(raw);
-  return !!key && Object.prototype.hasOwnProperty.call(hiddenTestWords, key);
+function hiddenTestScope(path) {
+  if (!path) return { id: JSON.stringify(["uncategorized"]), label: "Uncategorized words" };
+  const taxonomy = window.vtcFilterTaxonomy || {};
+  const course = taxonomy.courseFilterValue?.(path) || path.course || path.subject || path.level || "";
+  const session = taxonomy.sessionInfoForPath?.(path);
+  const sessionLabel = session
+    ? session.type[0].toUpperCase() + session.type.slice(1) + " " + session.number
+    : path.sessionLabel || path.sourceTopic || path.topic || "Unassigned session";
+  const part = String(path.part || "").trim() || "Unassigned";
+  return {
+    id: JSON.stringify([path.level || "", course, sessionLabel, part].map(normalizeKey)),
+    label: [(String(course).includes("::") ? taxonomy.courseFilterLabel?.(course) : course) || course, sessionLabel, part].filter(Boolean).join(" · ")
+  };
+}
+
+function hiddenTestScopesForWord(wordOrKey, filter) {
+  const key = hiddenWordKey(wordOrKey);
+  const word = typeof wordOrKey === "object" ? wordOrKey : words.find(w => w.key === key);
+  if (!word) return [];
+  const paths = window.exactPracticePaths?.(word) || [];
+  const selected = filter ? paths.filter(path => window.practicePathMatchesFilter?.(path, filter) !== false) : paths;
+  if (!paths.length && !window.practiceFilterHasPathCriteria?.(filter || {})) return [hiddenTestScope(null)];
+  return [...new Map(selected.map(path => {
+    const scope = hiddenTestScope(path);
+    return [scope.id, scope];
+  })).values()];
+}
+
+function isWordHiddenInTestPath(wordOrKey, path) {
+  const scopes = hiddenTestWords[hiddenWordKey(wordOrKey)]?.scopes;
+  return !!scopes && Object.prototype.hasOwnProperty.call(scopes, hiddenTestScope(path).id);
+}
+
+function isWordHiddenFromTests(wordOrKey, filter) {
+  const scopes = hiddenTestWords[hiddenWordKey(wordOrKey)]?.scopes;
+  if (!scopes || !Object.keys(scopes).length) return false;
+  const candidates = hiddenTestScopesForWord(wordOrKey, filter);
+  return candidates.length > 0 && candidates.every(scope => Object.prototype.hasOwnProperty.call(scopes, scope.id));
 }
 window.isWordHiddenFromTests = isWordHiddenFromTests;
 
+function wordCardTestFilter() {
+  return document.querySelector('[data-page="words"].active') ? window.currentWordsPracticeFilter?.() : undefined;
+}
+function wordCardVisibilityState(wordOrKey) {
+  if (!Object.keys(hiddenTestWords[hiddenWordKey(wordOrKey)]?.scopes || {}).length) return { hidden: false, label: "Hide in part" };
+  const candidates = hiddenTestScopesForWord(wordOrKey, wordCardTestFilter());
+  const scopes = hiddenTestWords[hiddenWordKey(wordOrKey)]?.scopes || {};
+  const count = candidates.filter(scope => Object.prototype.hasOwnProperty.call(scopes, scope.id)).length;
+  return { hidden: candidates.length > 0 && count === candidates.length,
+    label: candidates.length > 1 ? "Manage hidden parts" : count ? "Show in this part" : "Hide in this part" };
+}
 function updateWordTestVisibilityButtons(wordOrKey) {
-  const raw = wordOrKey && typeof wordOrKey === "object"
-    ? (wordOrKey.key || wordOrKey.word || "")
-    : wordOrKey;
-  const key = normalizeKey(raw);
+  const key = hiddenWordKey(wordOrKey);
   if (!key) return;
-  const word = words.find(item => item.key === key);
-  const name = String(word?.word || raw || key);
-  const hidden = isWordHiddenFromTests(key);
-  const label = hidden ? `Show ${name} in tests` : `Hide ${name} from all tests`;
+  const state = wordCardVisibilityState(wordOrKey);
   document.querySelectorAll(".word-card-hide-test-btn").forEach(button => {
     if (normalizeKey(button.dataset.wordKey) !== key) return;
-    button.classList.toggle("is-hidden", hidden);
-    button.textContent = hidden ? "Show in tests" : "Hide from tests";
-    button.setAttribute("aria-pressed", hidden ? "true" : "false");
-    button.setAttribute("aria-label", label);
-    button.title = label;
+    button.classList.toggle("is-hidden", state.hidden);
+    button.textContent = state.label;
+    button.setAttribute("aria-pressed", String(state.hidden));
+    button.setAttribute("aria-label", state.label);
+    button.title = state.label;
   });
 }
 
 function renderHiddenTestWordsSettings() {
   const list = document.getElementById("hiddenTestWordsList");
   if (!list) return;
-  const entries = Object.entries(hiddenTestWords)
-    .map(([key, value]) => ({ key, term: value?.term || words.find(word => word.key === key)?.word || key }))
-    .sort((a, b) => a.term.localeCompare(b.term));
-
+  const entries = Object.entries(hiddenTestWords).flatMap(([key, value]) => [
+    ...Object.entries(value.scopes || {}).map(([id, scope]) => ({ key, id, term: value.term, label: scope.label })),
+    ...(value.legacy ? [{ key, id: "", term: value.term, label: "Previously hidden globally — now visible in all parts unless hidden again", legacy: true }] : [])
+  ]).sort((a, b) => a.term.localeCompare(b.term) || a.label.localeCompare(b.label));
   if (!entries.length) {
-    list.innerHTML = '<div class="hidden-test-words-empty">No words are hidden from tests.</div>';
+    list.innerHTML = '<div class="hidden-test-words-empty">No words are hidden in any part.</div>';
     return;
   }
-
-  list.innerHTML = entries.map(entry => `
+  list.innerHTML = entries.map((entry, index) => `
     <div class="hidden-test-word-row">
-      <div class="hidden-test-word-name">${escapeHtml(entry.term)}</div>
-      <button class="hidden-test-word-restore" type="button" data-word-key="${escapeHtml(entry.key)}">Show in tests</button>
+      <div class="hidden-test-word-name">${escapeHtml(entry.term)}<div style="font-size:12px;font-weight:500;opacity:.8;margin-top:4px">${escapeHtml(entry.label)}</div></div>
+      <button class="hidden-test-word-restore" type="button" data-entry-index="${index}">${entry.legacy ? "Dismiss" : "Show in part"}</button>
     </div>
   `).join("");
-
   list.querySelectorAll(".hidden-test-word-restore").forEach(button => {
-    button.onclick = () => restoreWordToTests(button.dataset.wordKey);
+    button.onclick = () => {
+      const entry = entries[Number(button.dataset.entryIndex)];
+      if (entry) restoreWordToTests(entry.key, entry.id);
+    };
   });
 }
 
-function restoreWordToTests(wordKey) {
-  const key = normalizeKey(wordKey);
-  if (!key || !Object.prototype.hasOwnProperty.call(hiddenTestWords, key)) return false;
+function restoreWordToTests(wordKey, scopeId) {
+  const key = hiddenWordKey(wordKey);
   const previous = hiddenTestWords[key];
-  delete hiddenTestWords[key];
+  if (!previous) return false;
+  const scopes = { ...previous.scopes };
+  let legacy = previous.legacy;
+  if (scopeId === "") legacy = false;
+  else if (scopeId && Object.prototype.hasOwnProperty.call(scopes, scopeId)) delete scopes[scopeId];
+  else return false;
+  if (legacy || Object.keys(scopes).length) hiddenTestWords[key] = { ...previous, scopes, legacy };
+  else delete hiddenTestWords[key];
   if (!saveHiddenTestWords()) {
     hiddenTestWords[key] = previous;
     toast("Could not save this change");
@@ -595,10 +649,48 @@ function restoreWordToTests(wordKey) {
   }
   updateWordTestVisibilityButtons(key);
   renderHiddenTestWordsSettings();
-  toast("Word restored to tests");
+  toast(scopeId ? "Word restored to this part" : "Previous global hide dismissed");
   return true;
 }
 window.restoreWordToTests = restoreWordToTests;
+
+// A mixed test / word list cannot infer which one of several parts to hide.
+function chooseHiddenTestScope(word, candidates, inPractice) {
+  const key = hiddenWordKey(word);
+  const scopes = hiddenTestWords[key]?.scopes || {};
+  const options = inPractice ? candidates.filter(scope => !Object.prototype.hasOwnProperty.call(scopes, scope.id)) : candidates;
+  if (!options.length) { toast("No available part for this word"); return false; }
+  const apply = scope => !inPractice && Object.prototype.hasOwnProperty.call(scopes, scope.id)
+    ? restoreWordToTests(key, scope.id)
+    : hideWordFromTests(word, scope, inPractice);
+  if (options.length === 1) return apply(options[0]);
+  document.getElementById("wordTestScopeDialog")?.remove();
+  const dialog = document.createElement("dialog");
+  dialog.id = "wordTestScopeDialog";
+  dialog.style.cssText = "width:min(90vw,420px);max-height:80dvh;overflow:auto;padding:18px;border:1px solid var(--line,#ddd);border-radius:20px;color:var(--ink,#222);background:var(--card,#fff);box-shadow:0 12px 60px #0003";
+  const heading = document.createElement("h3");
+  heading.textContent = "Choose one part";
+  heading.style.cssText = "margin:0 0 12px;font-size:18px";
+  dialog.append(heading);
+  for (const scope of options) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = (Object.prototype.hasOwnProperty.call(scopes, scope.id) ? "Show · " : "Hide · ") + scope.label;
+    button.style.cssText = "display:block;width:100%;text-align:left;padding:12px;margin:8px 0;border:1px solid var(--line,#ddd);border-radius:12px;background:transparent;color:inherit;font:inherit";
+    button.onclick = () => { dialog.close(); apply(scope); };
+    dialog.append(button);
+  }
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Cancel";
+  cancel.style.cssText = "display:block;margin:12px auto 0;padding:8px 16px;font:inherit";
+  cancel.onclick = () => dialog.close();
+  dialog.append(cancel);
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+  return true;
+}
 
 function addHideTestWordButtonBelow(skipButton, word) {
   if (!skipButton || !word || skipButton.dataset.hideActionAdded === "1") return;
@@ -607,11 +699,11 @@ function addHideTestWordButtonBelow(skipButton, word) {
   hideButton.type = "button";
   hideButton.className = "em-hide-test-word-btn";
   hideButton.textContent = "Hide this word";
-  hideButton.title = "Hide this word from all tests";
-  hideButton.setAttribute("aria-label", `Hide ${word.word || "this word"} from all tests`);
+  hideButton.title = "Hide this word only in the selected part";
+  hideButton.setAttribute("aria-label", `Hide ${word.word || "this word"} in this part`);
   hideButton.onclick = event => {
     event?.preventDefault?.();
-    hideWordFromTests(word);
+    hideWordFromTests(word, null, true);
   };
 
   const parent = skipButton.parentElement;
@@ -1832,12 +1924,8 @@ function spellingQuestionLabelHtml(w, q, entry) {
 function dotFillCss(p) { return p == null ? 0 : Math.max(0, Math.min(100, p)); }
 
 function wordTestVisibilityButtonHtml(w) {
-  const hidden = isWordHiddenFromTests(w);
-  const action = hidden ? "Show in tests" : "Hide from tests";
-  const label = hidden
-    ? `Show ${String(w?.word || "this word")} in tests`
-    : `Hide ${String(w?.word || "this word")} from all tests`;
-  return `<button class="word-card-hide-test-btn${hidden ? " is-hidden" : ""}" type="button" data-word-key="${escapeHtml(w.key)}" aria-pressed="${hidden ? "true" : "false"}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${action}</button>`;
+  const state = wordCardVisibilityState(w);
+  return `<button class="word-card-hide-test-btn${state.hidden ? " is-hidden" : ""}" type="button" data-word-key="${escapeHtml(w.key)}" aria-pressed="${state.hidden}" aria-label="${escapeHtml(state.label)}" title="${escapeHtml(state.label)}">${state.label}</button>`;
 }
 
 function wordCardCompactHtml(w) {
@@ -3054,20 +3142,21 @@ function stopPracticeAudio() {
   [...inlineAudioPlayers].forEach(releaseInlineAudio);
 }
 
-function hideWordFromTests(wordOrKey) {
-  const raw = wordOrKey && typeof wordOrKey === "object"
-    ? (wordOrKey.key || wordOrKey.word || "")
-    : wordOrKey;
-  const key = normalizeKey(raw);
+function hideWordFromTests(wordOrKey, scope = null, inPractice = false) {
+  const key = hiddenWordKey(wordOrKey);
   if (!key) return false;
-
-  const word = wordOrKey && typeof wordOrKey === "object"
-    ? wordOrKey
-    : words.find(item => item.key === key);
+  const word = typeof wordOrKey === "object" ? wordOrKey : words.find(item => item.key === key);
+  if (!word) return false;
+  const g = inPractice ? activePracticeGame() : null;
+  const filter = inPractice ? g?.poolConfig?.filter : wordCardTestFilter();
+  const candidates = hiddenTestScopesForWord(word, filter);
+  if (!scope) return chooseHiddenTestScope(word, candidates, inPractice);
+  if (!candidates.some(candidate => candidate.id === scope.id)) return false;
   const previous = hiddenTestWords[key];
   hiddenTestWords[key] = {
-    term: String(word?.word || previous?.term || raw || key).trim() || key,
-    hiddenAt: previous?.hiddenAt || new Date().toISOString()
+    term: String(word.word || previous?.term || key),
+    scopes: { ...previous?.scopes, [scope.id]: { label: scope.label, hiddenAt: new Date().toISOString() } },
+    legacy: previous?.legacy === true
   };
   if (!saveHiddenTestWords()) {
     if (previous) hiddenTestWords[key] = previous;
@@ -3076,25 +3165,23 @@ function hideWordFromTests(wordOrKey) {
     return false;
   }
 
-  const g = activePracticeGame();
   if (g && Array.isArray(g.queue)) {
-    if (Array.isArray(g.pool)) g.pool = g.pool.filter(item => item?.key !== key);
-    if (Array.isArray(g.sourcePoolWordKeys)) g.sourcePoolWordKeys = g.sourcePoolWordKeys.filter(itemKey => itemKey !== key);
-    if (!(g.skipped instanceof Set)) g.skipped = new Set(g.skipped || []);
-    g.skipped.add(key);
-    if (g.toMaster instanceof Set) g.toMaster.delete(key);
-
-    if (g.queue[g.idx]?.key === key) {
-      skipCurrentPracticeWord();
-    } else {
+    // Preserve this word in a mixed pool if another eligible part still has it.
+    const excluded = isWordHiddenFromTests(word, filter);
+    if (excluded) {
+      if (Array.isArray(g.pool)) g.pool = g.pool.filter(item => item?.key !== key);
+      if (Array.isArray(g.sourcePoolWordKeys)) g.sourcePoolWordKeys = g.sourcePoolWordKeys.filter(itemKey => itemKey !== key);
+    }
+    if (g.queue[g.idx]?.key === key) skipCurrentPracticeWord();
+    else if (excluded) {
       g.queue = g.queue.filter((item, index) => index < g.idx || item?.key !== key);
-      if (typeof window.renderGameV2 === "function") window.renderGameV2();
+      if (g.toMaster instanceof Set) g.toMaster.delete(key);
+      window.renderGameV2?.();
     }
   }
-
   updateWordTestVisibilityButtons(key);
   if (document.querySelector('[data-page="settings"].active')) renderHiddenTestWordsSettings();
-  toast("Word hidden from all tests");
+  toast("Word hidden only in " + scope.label);
   return true;
 }
 window.hideWordFromTests = hideWordFromTests;
@@ -5395,8 +5482,7 @@ function finalBindWordCardOpenAndSwipe() {
       e.stopPropagation();
       const key = hideButton.dataset.wordKey || "";
       const word = words.find(item => item.key === key);
-      if (isWordHiddenFromTests(key)) restoreWordToTests(key);
-      else hideWordFromTests(word || key);
+      hideWordFromTests(word || key);
       return;
     }
     const interactive = e.target.closest("button, input, textarea, select, a");
@@ -6456,17 +6542,21 @@ setTimeout(() => {
     return true;
   }
 
+  window.practicePathMatchesFilter = pathMatchesFilter;
+
   function filterHasPathCriteria(filter) {
     return !!(filter.courses?.length || filter.parts?.length || filter.lectures?.length || filter.tutorials?.length || filter.workshops?.length);
   }
 
+  window.practiceFilterHasPathCriteria = filterHasPathCriteria;
+
   function wordMatchesPathFilter(w, filter, exceptField = "") {
-    if (!filterHasPathCriteria(filter)) return true;
-    return exactPracticePaths(w).some(path => pathMatchesFilter(path, filter, exceptField));
+    if (!filterHasPathCriteria(filter)) return !isWordHiddenFromTests(w);
+    return exactPracticePaths(w).some(path =>
+      pathMatchesFilter(path, filter, exceptField) && !isWordHiddenInTestPath(w, path));
   }
 
   function wordMatchesMultiFilter(w, filter) {
-    if (isWordHiddenFromTests(w)) return false;
     const skillView = selectedPracticeSkillView(filter);
     if (skillView === "visual" && !isWhoAmIWord(w)) return false;
     if (filter.statuses?.length && !filter.statuses.some(st => wordMatchesPracticeStatus(w, st, skillView))) return false;
@@ -6480,7 +6570,7 @@ setTimeout(() => {
   function wizardPool(filter = wizard.filter) {
     if (!Array.isArray(wizard.poolOverrideKeys)) return resolvePool(filter);
     const allowed = new Set(wizard.poolOverrideKeys.map(String));
-    return words.filter(w => allowed.has(String(w.key)) && !isWordHiddenFromTests(w));
+    return words.filter(w => allowed.has(String(w.key)) && wordMatchesPathFilter(w, filter));
   }
 
   // Counts available for a given dimension, given the OTHER dimensions
@@ -6509,7 +6599,6 @@ setTimeout(() => {
 
     const view = selectedPracticeSkillView(temp);
     const passesBase = (word, { ignoreStatus = false, ignoreSkill = false } = {}) => {
-      if (isWordHiddenFromTests(word)) return false;
       if (!ignoreSkill && view === "visual" && !isWhoAmIWord(word)) return false;
       if (!ignoreStatus && temp.statuses.length) {
         const statusView = ignoreSkill ? "all" : view;
@@ -6545,7 +6634,7 @@ setTimeout(() => {
       if (!passesBase(word)) continue;
       const values = new Set();
       for (const path of exactPracticePaths(word)) {
-        if (!pathMatchesFilter(path, temp, field)) continue;
+        if (!pathMatchesFilter(path, temp, field) || isWordHiddenInTestPath(word, path)) continue;
         if (field === "course") {
           const value = courseFilterValue(path);
           if (value) values.add(value);
@@ -7235,7 +7324,7 @@ setTimeout(() => {
     const basePool = wizardPool();
     const pool = practicePoolForMode(basePool, wizard.mode);
     const exactRepeatWords = Array.isArray(wizard.repeatPoolKeys)
-      ? wizard.repeatPoolKeys.map(k => words.find(w => w.key === k)).filter(w => w && (wizard.mode !== "whoami" || isWhoAmIWord(w)))
+      ? wizard.repeatPoolKeys.map(k => words.find(w => w.key === k)).filter(w => w && wordMatchesPathFilter(w, wizard.filter) && (wizard.mode !== "whoami" || isWhoAmIWord(w)))
       : [];
     if (pool.length === 0 && exactRepeatWords.length === 0) { toast("No words match these filters"); return; }
     if (!wizard.mode) { toast("Pick a practice type"); return; }
@@ -7295,8 +7384,9 @@ setTimeout(() => {
   // ============================================================
   function startPracticeSession(opts) {
     const { mode, pool, length, studyUntilMastered, spellTillRemember, repeatWrongSpelling, muteAudio, poolDescription } = opts;
+    const sessionFilter = cloneFilterConfig(opts.poolConfig?.filter || emptyFilter());
     const eligiblePool = practicePoolForMode(
-      (Array.isArray(pool) ? pool : []).filter(word => word && !isWordHiddenFromTests(word)), mode
+      (Array.isArray(pool) ? pool : []).filter(word => word && wordMatchesPathFilter(word, sessionFilter)), mode
     );
     if (!eligiblePool.length) {
       toast("No words available; hidden words are excluded from tests");
@@ -7305,12 +7395,12 @@ setTimeout(() => {
     const requestedLength = Math.max(1, Number(length) || eligiblePool.length);
     const sessionLength = Math.min(requestedLength, eligiblePool.length);
     const eligiblePoolKeys = new Set(eligiblePool.map(word => word.key));
-    const availableWordKeys = new Set(words.map(word => word.key));
+    const availableWordsByKey = new Map(words.map(word => [word.key, word]));
     const sourcePoolWordKeys = [...new Set((Array.isArray(opts.poolWordKeys)
       ? opts.poolWordKeys
       : eligiblePool.map(w => w && w.key))
       .map(String)
-      .filter(key => availableWordKeys.has(key) && !isWordHiddenFromTests(key)))];
+      .filter(key => availableWordsByKey.has(key) && wordMatchesPathFilter(availableWordsByKey.get(key), sessionFilter)))];
     const requestedInitial = Array.isArray(opts.initialWords)
       ? opts.initialWords.filter(word => word && eligiblePoolKeys.has(word.key)).slice(0, sessionLength)
       : [];
@@ -7324,7 +7414,7 @@ setTimeout(() => {
       && (repeatWrongSpelling ?? opts.poolConfig?.repeatWrongSpelling ?? true);
     const poolConfig = opts.poolConfig
       ? { ...opts.poolConfig, length: actualLength }
-      : practicePoolConfig(wizard.filter || emptyFilter(), actualLength, mode, effectiveStudyUntilMastered, spellTillRemember, effectiveRepeatWrongSpelling, muteAudio === true);
+      : practicePoolConfig(sessionFilter, actualLength, mode, effectiveStudyUntilMastered, spellTillRemember, effectiveRepeatWrongSpelling, muteAudio === true);
 
     window.game = {
       mode,
@@ -8146,7 +8236,7 @@ setTimeout(() => {
     const mode = g.mode;
     const sum = g.studyUntilMastered;
     const desc = (g.poolDescription || "") + " · retry wrong";
-    window.startPracticeSession({ mode, pool, length: pool.length, studyUntilMastered: sum, spellTillRemember: g.spellTillRemember, repeatWrongSpelling: g.repeatWrongSpelling, muteAudio: g.audioMuted === true, poolDescription: desc });
+    window.startPracticeSession({ mode, pool, length: pool.length, studyUntilMastered: sum, spellTillRemember: g.spellTillRemember, repeatWrongSpelling: g.repeatWrongSpelling, muteAudio: g.audioMuted === true, poolDescription: desc, poolConfig: g.poolConfig });
   };
 
   window.practicePlayAgain = function() {
@@ -8337,51 +8427,54 @@ setTimeout(() => {
     };
   }
 
-  function remainingPoolKeysForSession(s) {
+  function remainingTaxonomyFilter(session) {
+    const raw = session?.poolConfig?.filter || session?.filter;
+    if (!raw || typeof raw !== "object") return null;
+    const filter = cloneFilterConfig(raw);
+    if (!filterHasPathCriteria(filter)) return null;
+    // "Left" is part coverage, not the mutable Learning/Known status subset.
+    filter.statuses = [];
+    filter.skillViews = [];
+    return filter;
+  }
+
+  function remainingScopeKey(filter, mode) {
+    return JSON.stringify([mode, ...["courses", "lectures", "tutorials", "workshops", "parts"]
+      .map(field => [...(filter[field] || [])].map(normP).sort())]);
+  }
+
+  function actualTestedKeys(s) {
+    if (Array.isArray(s.testedWordKeys)) return s.testedWordKeys;
+    if (Array.isArray(s.correctKeys) || Array.isArray(s.wrongKeys)) return [...(s.correctKeys || []), ...(s.wrongKeys || [])];
+    // A loaded word is not necessarily answered, especially in abandoned sessions.
+    return s.completed === true ? arrFromLookup(s.loadedWordKeys || []) : [];
+  }
+
+  function remainingPoolKeysForSession(s, history = null, cache = null) {
     if (!s) return [];
-
-    let poolKeys = arrFromLookup(s.poolWordKeys || []);
-    const expectedSize = Number(s.poolSize || 0);
-    const filter = s.poolConfig?.filter || s.filter;
-    const modePoolFromSavedFilter = () => {
-      if (!filter || typeof filter !== "object") return [];
-      const filteredWords = resolvePool(cloneFilterConfig(filter));
-      return practicePoolForMode(filteredWords, s.mode).map(w => w.key);
-    };
-    // Recover older sessions only when their saved filter still produces the
-    // exact original mode pool size. A changed dataset must not silently widen
-    // an old pool to unrelated words.
-    if (!poolKeys.length) poolKeys = modePoolFromSavedFilter();
-    if (!poolKeys.length) return [];
-
-    poolKeys = [...new Set(poolKeys)];
-    const availableKeys = new Set(words.map(w => w.key));
-    if (poolKeys.some(key => !availableKeys.has(key))) return [];
-
-    if (expectedSize && poolKeys.length !== expectedSize) {
-      // Earlier releases saved the pre-mode pool for Who Am I sessions. Reduce
-      // it to the original mode-eligible set when the saved size confirms an
-      // exact match; otherwise the old pool cannot be reconstructed safely.
-      const modeKeys = s.mode === "whoami"
-        ? poolKeys.filter(key => isWhoAmIWord(words.find(w => w.key === key)))
-        : poolKeys;
-      if (modeKeys.length !== expectedSize) return [];
-      poolKeys = modeKeys;
+    const filter = remainingTaxonomyFilter(s);
+    if (filter) {
+      const scopeKey = remainingScopeKey(filter, s.mode);
+      if (cache?.has(scopeKey)) return cache.get(scopeKey);
+      const tested = new Set();
+      for (const past of history || loadHistory()) {
+        const pastFilter = remainingTaxonomyFilter(past);
+        if (pastFilter && remainingScopeKey(pastFilter, past.mode) === scopeKey) {
+          for (const key of actualTestedKeys(past)) tested.add(String(key));
+        }
+      }
+      for (const key of actualTestedKeys(s)) tested.add(String(key));
+      const remaining = practicePoolForMode(resolvePool(filter), s.mode)
+        .filter(word => !tested.has(word.key)).map(word => word.key);
+      cache?.set(scopeKey, remaining);
+      return remaining;
     }
-
-    const hasRecordedTestedKeys = Array.isArray(s.testedWordKeys);
-    const hasAnswerKeyLists = Array.isArray(s.correctKeys) && Array.isArray(s.wrongKeys);
-    const testedKeys = new Set(arrFromLookup(
-      hasRecordedTestedKeys
-        ? s.testedWordKeys
-        : hasAnswerKeyLists
-        ? [...s.correctKeys, ...s.wrongKeys]
-        : s.loadedWordKeys || []
-    ));
-    const poolKeySet = new Set(poolKeys);
-    if ([...testedKeys].some(key => !poolKeySet.has(key))) return [];
-
-    return poolKeys.filter(key => !testedKeys.has(key) && !isWordHiddenFromTests(key));
+    // Unscoped custom/review sessions have no exact part to rebuild. Respect
+    // their saved pool, but don't discard it just because one word vanished.
+    const tested = new Set(actualTestedKeys(s).map(String));
+    const available = new Map(words.map(word => [word.key, word]));
+    return [...new Set(arrFromLookup(s.poolWordKeys || []))]
+      .filter(key => available.has(key) && !tested.has(key) && !isWordHiddenFromTests(available.get(key)));
   }
   window.practiceRemainingPoolKeysForSession = remainingPoolKeysForSession;
 
@@ -8624,6 +8717,7 @@ setTimeout(() => {
       spellTillRemember: s.mode === "spelling" ? s.spellTillRemember !== false : !!s.spellTillRemember,
       repeatWrongSpelling: s.mode === "spelling" && repeatWrongSpellingFromSaved(s.repeatWrongSpelling, s.repeatWrongSpellingDefaultVersion),
       muteAudio: s.muteAudio === true,
+      poolConfig: sessionPoolConfig(s),
       poolDescription: `Retry · ${recencyLabel(s.endedAt)} wrong words`
     });
   };
@@ -8637,8 +8731,8 @@ setTimeout(() => {
     const cfg = sessionPoolConfig(s);
     wizard = {
       step: 2,
-      filter: cloneFilterConfig(cfg.filter || emptyFilter()),
-      mode: null,
+      filter: remainingTaxonomyFilter(s) || cloneFilterConfig(cfg.filter || emptyFilter()),
+      mode: s.mode || cfg.mode || null,
       length: remainingKeys.length,
       studyUntilMastered: cfg.mode === "spelling" ? false : !!cfg.studyUntilMastered,
       spellTillRemember: cfg.spellTillRemember !== false,
@@ -10219,9 +10313,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
 
     const wrapped = async function(opts) {
       opts = opts || {};
-      const pool = Array.isArray(opts.pool) ? opts.pool : [];
+      const scopeFilter = opts.poolConfig?.filter;
+      const pool = Array.isArray(opts.pool) ? opts.pool.filter(word => !isWordHiddenFromTests(word, scopeFilter)) : [];
       const presetWords = Array.isArray(opts.initialWords) && opts.initialWords.length
-        ? opts.initialWords.filter(Boolean)
+        ? opts.initialWords.filter(word => word && !isWordHiddenFromTests(word, scopeFilter))
         : null;
       const maxLength = presetWords ? presetWords.length : (pool.length || 1);
       const length = Math.min(Math.max(1, opts.length || 10), maxLength);
@@ -22642,6 +22737,14 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     return value && value !== "__all" ? [String(value)] : [];
   }
 
+  window.currentWordsPracticeFilter = () => ({
+    courses: selectedWordsCourses(),
+    parts: [...wordsTaxonomyFilter.part],
+    lectures: wordsTaxonomyFilter.lecture === "__all" ? [] : [wordsTaxonomyFilter.lecture],
+    tutorials: wordsTaxonomyFilter.tutorial === "__all" ? [] : [wordsTaxonomyFilter.tutorial],
+    workshops: wordsTaxonomyFilter.workshop === "__all" ? [] : [wordsTaxonomyFilter.workshop]
+  });
+
   function pathMatchesWordsTaxonomy(path, exceptField = "", courseOverride = null) {
     const selectedCourses = courseOverride ? [courseOverride] : selectedWordsCourses();
     if (exceptField !== "course" && selectedCourses.length) {
@@ -23006,7 +23109,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       return !!(last && last.sessionId === sessionId && Array.isArray(last.wordKeys) && last.wordKeys.length);
     } catch { return false; }
   }
-  function phRenderCard(s, isLatest) {
+  function phRenderCard(s, isLatest, history, remainingCache) {
     const meta = PH_MODES[s.mode] || { ico: "🎮", name: s.mode || "Practice" };
     const correct = (typeof s.correctAnswered === "number") ? s.correctAnswered
                   : (Array.isArray(s.correctKeys) ? s.correctKeys.length : 0);
@@ -23026,7 +23129,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     const repeatTitle = exactPossible ? "Repeat exact set" : "Repeat setup";
     const repeatFn = exactPossible ? "practiceRepeatExactSession" : "practiceRepeatSetupFromSession";
     const remainingCount = typeof window.practiceRemainingPoolKeysForSession === "function"
-      ? window.practiceRemainingPoolKeysForSession(s).length
+      ? window.practiceRemainingPoolKeysForSession(s, history, remainingCache).length
       : 0;
     const filterIcon = `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v5l-4 2v-7L3 5z"></path></svg>`;
     const remainingBtn = remainingCount > 0
@@ -23075,7 +23178,8 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     if (!preserveOffset) phHistoryOffset = 0;
     phHistoryOffset = Math.min(phHistoryOffset, Math.max(0, Math.floor((history.length - 2) / PH_HISTORY_BATCH_SIZE) * PH_HISTORY_BATCH_SIZE));
     const rest = history.slice(1 + phHistoryOffset, 1 + phHistoryOffset + PH_HISTORY_BATCH_SIZE);
-    const restCardsHtml = rest.map(s => phRenderCard(s, false)).join("");
+    const remainingCache = new Map();
+    const restCardsHtml = rest.map(s => phRenderCard(s, false, history, remainingCache)).join("");
     const controls = history.length > PH_HISTORY_BATCH_SIZE + 1 ? `
       <div class="ph-actions">
         <button class="ph-btn" onclick="practiceHistoryBatch(-1)" ${phHistoryOffset === 0 ? "disabled" : ""}>Newer sessions</button>
@@ -23086,7 +23190,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       <div class="ph-page">
         <div class="ph-sticky-head">
           <div class="ph-title">Practice History</div>
-          ${phRenderCard(latest, true)}
+          ${phRenderCard(latest, true, history, remainingCache)}
         </div>
         <div class="ph-feed">${restCardsHtml}${controls}</div>
         <div class="ph-feed-padding"></div>
