@@ -127,7 +127,8 @@ function manifestDatasetPaths(manifest) {
 }
 
 async function loadBundledVocabularyLists() {
-  const manifestResponse = await fetch(`${VOCABULARY_MANIFEST_PATH}?ts=${Date.now()}`);
+  const stamp = Date.now();
+  const manifestResponse = await fetch(`${VOCABULARY_MANIFEST_PATH}?ts=${stamp}`);
   if (!manifestResponse.ok) {
     throw new Error(`Vocabulary manifest request failed: ${manifestResponse.status}`);
   }
@@ -136,16 +137,25 @@ async function loadBundledVocabularyLists() {
   const datasets = manifestDatasetPaths(manifest);
   if (!datasets.length) throw new Error("Vocabulary manifest contains no datasets");
 
-  const bundledLists = [];
-  for (const dataset of datasets) {
-    const response = await fetch(`${dataset.path}?ts=${Date.now()}`);
-    if (!response.ok) {
-      console.warn("Bundled vocabulary request failed:", dataset.path, response.status);
-      continue;
+  // Bounded parallel I/O, preserving manifest order for the existing merge.
+  // A slow or malformed dataset must not discard other successful lectures.
+  const bundledLists = new Array(datasets.length);
+  let nextIndex = 0;
+  async function worker() {
+    while (nextIndex < datasets.length) {
+      const index = nextIndex++;
+      const dataset = datasets[index];
+      try {
+        const response = await fetch(`${dataset.path}?ts=${stamp}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        bundledLists[index] = extractWords(await response.json(), dataset);
+      } catch (err) {
+        console.warn("Bundled vocabulary request failed:", dataset.path, err);
+      }
     }
-    bundledLists.push(extractWords(await response.json(), dataset));
   }
-  return bundledLists;
+  await Promise.all(Array.from({ length: Math.min(6, datasets.length) }, worker));
+  return bundledLists.filter(Boolean);
 }
 
 // --- Console noise filter (opt-out) -----------------------------------------
@@ -629,7 +639,9 @@ function evictDictCache(lsKey, cacheObj, fraction) {
 }
 
 function saveAll() {
-  words = cleanLoadedVocabularyItems(words);
+  // Practice answers modify progress, not the lecture catalogue. Avoid
+  // rebuilding the entire vocabulary array on every answer.
+  if (!window.game) words = cleanLoadedVocabularyItems(words);
 
   // Do NOT save the full vocabulary list to localStorage.
   // vocab.json is loaded on startup; storing all words causes QuotaExceededError.
@@ -643,8 +655,12 @@ function saveAll() {
   progress = compactProgress || {};
 
   safeLocalSet(LS.PROGRESS, JSON.stringify(progress));
-  safeLocalSet(LS.KNOWN, JSON.stringify(known));
-  safeLocalSet(LS.REVIEW, JSON.stringify(needsReview));
+  for (const [key, value] of [[LS.KNOWN, known], [LS.REVIEW, needsReview]]) {
+    const encoded = JSON.stringify(value);
+    let unchanged = false;
+    try { unchanged = localStorage.getItem(key) === encoded; } catch {}
+    if (!unchanged) safeLocalSet(key, encoded);
+  }
 
   // Keep dictionary entries in memory for the current page session only.
   // Do not write them to localStorage.
@@ -1017,6 +1033,11 @@ function ensureProgressRecords() {
    ============================================================ */
 async function bootstrap() {
   loadState();
+  // Fetch the generated vocabulary alongside the bundled lecture requests.
+  const generatedRequest = fetch("/api/generated-vocab?ts=" + Date.now()).catch(err => {
+    console.warn("Could not load generated vocabulary:", err);
+    return null;
+  });
   try {
     const bundledLists = await loadBundledVocabularyLists();
     words = mergeWordLists([], bundledLists.flat());
@@ -1025,8 +1046,8 @@ async function bootstrap() {
   }
 
   try {
-    const genRes = await fetch("/api/generated-vocab?ts=" + Date.now());
-    if (genRes.ok) {
+    const genRes = await generatedRequest;
+    if (genRes?.ok) {
       const genJson = await genRes.json();
       const generated = extractWords({ items: (genJson.items || []) });
       words = mergeWordLists(words, generated);
@@ -1606,8 +1627,8 @@ function hasActiveWordFilters() {
 
 function toggleFilterPanel() {
   filterPanelOpen = !filterPanelOpen;
-  renderFilterPanel();
   if (filterPanelOpen) {
+    renderFilterPanel();
     const panelBody = $("filterPanelBody");
     if (panelBody) panelBody.scrollTop = 0;
   }
@@ -1726,8 +1747,7 @@ function renderHome() {
 }
 
 function renderWords() {
-  renderFilterPanel();
-  updateHeaderButtons();
+  if (filterPanelOpen) renderFilterPanel();
   renderWordList();
 }
 
@@ -1928,11 +1948,13 @@ function clearSearch() {
   const input = $("searchInput");
   if (input) input.value = "";
   searchTerm = "";
+  clearTimeout(wordSearchRenderTimer);
   const clear = $("searchClear");
   if (clear) clear.classList.remove("show");
   renderWordList();
 }
 
+let wordSearchRenderTimer = null;
 const searchInputEl = $("searchInput");
 if (searchInputEl) {
   searchInputEl.addEventListener("input", (e) => {
@@ -1940,7 +1962,8 @@ if (searchInputEl) {
     const clear = $("searchClear");
     if (clear) clear.classList.toggle("show", !!searchTerm);
     shuffledWordKeys = [];
-    renderWordList();
+    clearTimeout(wordSearchRenderTimer);
+    wordSearchRenderTimer = setTimeout(renderWordList, 110);
   });
 }
 $("searchInput").addEventListener("blur", () => {
@@ -2619,7 +2642,38 @@ function toggleKnown() {
    ============================================================ */
 let currentAudio = null;
 const vtcAudioCache = {};
+const vtcAudioInFlight = new Map();
+const decodedPronunciationCache = new Map();
 const inlineAudioPlayers = new Set();
+let pronunciationCacheEpoch = 0;
+let pronunciationIdleTimer = null;
+
+function schedulePronunciationIdleSuspend() {
+  clearTimeout(pronunciationIdleTimer);
+  if (inlineAudioPlayers.size || !practicePronunciationAudioContext) return;
+  pronunciationIdleTimer = setTimeout(() => {
+    if (!inlineAudioPlayers.size && practicePronunciationAudioContext?.state === "running") {
+      practicePronunciationAudioContext.suspend().catch(() => {});
+    }
+  }, 10000);
+}
+
+function rememberDecodedPronunciation(url, buffer) {
+  // AudioBuffers contain PCM (much larger than the compressed clip).
+  // Bound the repeated-word optimisation to 8 buffers and 3 MB total.
+  if (!/^data:audio\//i.test(url)) return;
+  const bytes = buffer.length * buffer.numberOfChannels * 4;
+  const limit = 3 * 1024 * 1024;
+  if (!bytes || bytes > limit) return;
+  decodedPronunciationCache.delete(url);
+  decodedPronunciationCache.set(url, { buffer, bytes });
+  let used = [...decodedPronunciationCache.values()].reduce((sum, entry) => sum + entry.bytes, 0);
+  while (decodedPronunciationCache.size > 8 || used > limit) {
+    const key = decodedPronunciationCache.keys().next().value;
+    used -= decodedPronunciationCache.get(key).bytes;
+    decodedPronunciationCache.delete(key);
+  }
+}
 const pronunciationCacheLimit = 24;
 const pronunciationCacheByteLimit = 2 * 1024 * 1024;
 
@@ -2654,6 +2708,7 @@ function releaseInlineAudio(audio) {
   audio.dispose();
   if (currentAudio === audio) currentAudio = null;
   if (window.currentAudio === audio) window.currentAudio = null;
+  schedulePronunciationIdleSuspend();
 }
 
 function releasePracticeResources() {
@@ -2665,6 +2720,10 @@ function releasePracticeResources() {
     delete vtcAudioCache[key];
   });
   practiceTestPronunciationCache.clear();
+  pronunciationCacheEpoch++;
+  vtcAudioInFlight.clear();
+  decodedPronunciationCache.clear();
+  clearTimeout(pronunciationIdleTimer);
   if (practicePronunciationAudioContext?.state === "running") {
     practicePronunciationAudioContext.suspend().catch(() => {});
   }
@@ -2700,6 +2759,7 @@ function preparePracticePronunciationAudio() {
     if (practicePronunciationAudioContext && practicePronunciationAudioContext.state !== "running") {
       practicePronunciationAudioContext.resume().catch(() => {});
     }
+    if (!inlineAudioPlayers.size) schedulePronunciationIdleSuspend();
   } catch (e) {}
   return practicePronunciationAudioContext;
 }
@@ -2732,10 +2792,18 @@ class AmbientPronunciationPlayer extends EventTarget {
   }
 
   async decode(context, url) {
+    const cached = decodedPronunciationCache.get(url);
+    if (cached) {
+      decodedPronunciationCache.delete(url);
+      decodedPronunciationCache.set(url, cached);
+      return cached.buffer;
+    }
     const response = await fetch(url, { signal: this.controller.signal });
     if (!response.ok) throw new Error("Pronunciation audio could not be loaded");
     const data = await response.arrayBuffer();
-    return new Promise((resolve, reject) => context.decodeAudioData(data, resolve, reject));
+    const buffer = await new Promise((resolve, reject) => context.decodeAudioData(data, resolve, reject));
+    if (!this.stopped) rememberDecodedPronunciation(url, buffer);
+    return buffer;
   }
 
   async play() {
@@ -2959,6 +3027,7 @@ function createInlineAudio(url, word) {
   [...inlineAudioPlayers].forEach(releaseInlineAudio);
   const audio = new AmbientPronunciationPlayer(url, word);
   inlineAudioPlayers.add(audio);
+  clearTimeout(pronunciationIdleTimer);
   const release = () => releaseInlineAudio(audio);
   audio.addEventListener("ended", release, { once: true });
   audio.addEventListener("error", release, { once: true });
@@ -3085,31 +3154,44 @@ async function fetchVtcAudio(w) {
   if (!w?.word) return null;
   const audioText = pronunciationTextForWord(w);
   if (vtcAudioCache[w.key] && cachedPronunciationMatches(w, vtcAudioCache[w.key])) return vtcAudioCache[w.key];
+  // The question prefetch and a fast speaker tap often request the same clip
+  // simultaneously. Share one request, keyed by the exact spoken answer.
+  const key = JSON.stringify([w.key, audioText]);
+  if (vtcAudioInFlight.has(key)) return vtcAudioInFlight.get(key);
+  const epoch = pronunciationCacheEpoch;
+  const request = (async () => {
+    const res = await fetch(`/api/audio?text=${encodeURIComponent(audioText)}`);
+    if (!res.ok) {
+      let msg = "HTTP " + res.status;
+      try { msg = (await res.json()).detail || msg; } catch {}
+      throw new Error(msg);
+    }
+    const data = await res.json();
+    if (!data.audioDataUri) throw new Error("Google Cloud TTS returned no audio");
 
-  const res = await fetch(`/api/audio?text=${encodeURIComponent(audioText)}`);
-  if (!res.ok) {
-    let msg = "HTTP " + res.status;
-    try { msg = (await res.json()).detail || msg; } catch {}
-    throw new Error(msg);
+    const entry = {
+      source: "google-cloud-tts",
+      pronunciation: w.vtc?.pronunciation || "",
+      audioText,
+      audioUrl: data.audioDataUri,
+      audioMimeType: data.mimeType || "audio/mpeg",
+      ...(w.vtc?.english_definition ? {
+        definitions: [w.vtc.english_definition],
+        shortDefinitions: [w.vtc.english_definition]
+      } : {})
+    };
+    if (epoch === pronunciationCacheEpoch && pronunciationTextForWord(w) === audioText) {
+      vtcAudioCache[w.key] = entry;
+      dictCache[w.key] = { ...(dictCache[w.key] || {}), ...entry };
+      trimPronunciationCaches();
+    }
+    return entry;
+  })();
+  vtcAudioInFlight.set(key, request);
+  try { return await request; }
+  finally {
+    if (vtcAudioInFlight.get(key) === request) vtcAudioInFlight.delete(key);
   }
-  const data = await res.json();
-  if (!data.audioDataUri) throw new Error("Google Cloud TTS returned no audio");
-
-  const entry = {
-    source: "google-cloud-tts",
-    pronunciation: w.vtc?.pronunciation || "",
-    audioText,
-    audioUrl: data.audioDataUri,
-    audioMimeType: data.mimeType || "audio/mpeg",
-    ...(w.vtc?.english_definition ? {
-      definitions: [w.vtc.english_definition],
-      shortDefinitions: [w.vtc.english_definition]
-    } : {})
-  };
-  vtcAudioCache[w.key] = entry;
-  dictCache[w.key] = { ...(dictCache[w.key] || {}), ...entry };
-  trimPronunciationCaches();
-  return entry;
 }
 
 function primePracticeAudio(w) {
@@ -3196,8 +3278,9 @@ async function fetchDefinition(w) {
     throw new Error(msg);
   }
   const entry = await res.json();
+  // Dictionary data is re-fetchable and intentionally memory-only. Do not
+  // rewrite progress or trigger a Drive sync for a dictionary fetch.
   dictCache[w.key] = entry;
-  saveAll();
   return entry;
 }
 
@@ -5149,10 +5232,18 @@ function finalSectionName(w) {
 
 function renderWordList() {
   const body = $("wordsBody");
+  // Navigation renders this view when opened. Never create an invisible list
+  // during bootstrap, cloud refresh or pronunciation elsewhere in the app.
+  const page = document.querySelector('.page[data-page="words"]');
+  if (!body || (page && !page.classList.contains("active"))) return;
+  clearTimeout(wordSearchRenderTimer);
   const filtered = currentFilteredWords();
   updateHeaderButtons();
 
   if (!filtered.length) {
+    renderCardsChunked.__token = (renderCardsChunked.__token || 0) + 1;
+    renderCardsChunked.__observer?.disconnect();
+    renderCardsChunked.__observer = null;
     body.innerHTML = `<div class="empty-state"><div class="emoji">🔍</div><div class="t">No matches</div><div class="d">Try a different search or filter.</div></div>`;
     finalBindWordCardOpenAndSwipe();
     return;
@@ -5178,11 +5269,10 @@ function renderWordList() {
   renderCardsChunked(body, lead, filtered, makeCard, wrapClass, trail);
 }
 
-// Render a long card list progressively: first batch synchronously (fast first
-// paint, no blank cards), the rest appended in rAF batches. Click/swipe handling
-// is delegated, so appended cards work without rebinding.
+// Render a long card list progressively: a small initial batch, then append
+// as the scroll sentinel approaches the viewport. Events are delegated once.
 function renderCardsChunked(body, leadHtml, list, makeCardHtml, wrapClass, trailHtml) {
-  const FIRST = 90, BATCH = 90;
+  const FIRST = 48, BATCH = 48;
   const firstCount = Math.min(FIRST, list.length);
   let html = leadHtml + `<div class="${wrapClass}">`;
   for (let i = 0; i < firstCount; i++) html += makeCardHtml(list[i]);
@@ -5196,9 +5286,7 @@ function renderCardsChunked(body, leadHtml, list, makeCardHtml, wrapClass, trail
   if (renderCardsChunked.__observer) { try { renderCardsChunked.__observer.disconnect(); } catch (e) {} renderCardsChunked.__observer = null; }
   if (firstCount >= list.length) return;
 
-  // finalBindWordCardOpenAndSwipe clones #wordsBody, so re-query the live wrapper.
-  const liveBody = document.getElementById("wordsBody");
-  const wrap = liveBody && liveBody.querySelector("." + wrapClass.split(" ")[0]);
+  const wrap = body.querySelector("." + wrapClass.split(" ")[0]);
   if (!wrap) return;
   const sentinel = wrap.querySelector(".wl-sentinel");
   if (!sentinel) return;
@@ -5286,11 +5374,11 @@ function finalMarkSwipe(key, isKnown) {
 }
 
 function finalBindWordCardOpenAndSwipe() {
-  const oldBody = $("wordsBody");
-  if (!oldBody) return;
-
-  const body = oldBody.cloneNode(true);
-  oldBody.parentNode.replaceChild(body, oldBody);
+  const body = $("wordsBody");
+  if (!body || body.__delegatedVtcCards) return;
+  // Stable container: replacing the full subtree used to allocate every card
+  // twice and strip unrelated touch listeners. Delegation works for new cards.
+  body.__delegatedVtcCards = true;
 
   let sx = 0, sy = 0, activeCard = null, swiped = false, locked = false;
 
@@ -5901,8 +5989,15 @@ setTimeout(() => {
 
   installObserver();
 
-  const docObserver = new MutationObserver(() => installObserver());
-  docObserver.observe(document.documentElement, { childList: true, subtree: true });
+  // #sheet is a fixed shell element, not recreated on word navigation.
+  // Retain a narrow fallback only if the shell has not been mounted yet.
+  if (!document.getElementById("sheet")) {
+    const docObserver = new MutationObserver(() => {
+      installObserver();
+      if (document.getElementById("sheet")) docObserver.disconnect();
+    });
+    docObserver.observe(document.body, { childList: true, subtree: true });
+  }
 
   // Gesture/key release backup, but still only plays if the word key changed.
   ["touchend", "pointerup", "mouseup", "keyup"].forEach(evt => {
@@ -7210,11 +7305,12 @@ setTimeout(() => {
     const requestedLength = Math.max(1, Number(length) || eligiblePool.length);
     const sessionLength = Math.min(requestedLength, eligiblePool.length);
     const eligiblePoolKeys = new Set(eligiblePool.map(word => word.key));
+    const availableWordKeys = new Set(words.map(word => word.key));
     const sourcePoolWordKeys = [...new Set((Array.isArray(opts.poolWordKeys)
       ? opts.poolWordKeys
       : eligiblePool.map(w => w && w.key))
       .map(String)
-      .filter(key => words.some(w => w.key === key) && !isWordHiddenFromTests(key)))];
+      .filter(key => availableWordKeys.has(key) && !isWordHiddenFromTests(key)))];
     const requestedInitial = Array.isArray(opts.initialWords)
       ? opts.initialWords.filter(word => word && eligiblePoolKeys.has(word.key)).slice(0, sessionLength)
       : [];
@@ -7302,9 +7398,9 @@ setTimeout(() => {
     }
 
     const w = g.queue[g.idx];
-    // Fetch the Google TTS MP3 while the learner is reading the question so
-    // the eventual answer-time play is a cached inline-media playback.
-    primePracticeAudio(w);
+    // Do not spend network/CPU on pronunciation for muted or visual-only
+    // questions. Explicit speaker taps still fetch audio on demand.
+    if (!g.audioMuted && g.mode !== "whoami") primePracticeAudio(w);
     if (g.mode === "spelling" && g.spellTillRemember && g.currentSpellQuestionIndex !== g.idx) {
       g.currentSpellQuestionIndex = g.idx;
       g.currentSpellOccurrenceHadWrong = false;
@@ -9950,9 +10046,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     }
   };
 
-  setTimeout(() => {
-    window.__reloadExactSuggestedCombinedVocabulary();
-  }, 80);
+  // bootstrap() awaits the manifest before it parses any lecture. The exact
+  // parser above is installed synchronously before that await resumes, so a
+  // second automatic reload only repeats all downloads and merges (and can
+  // replace generated vocabulary). Keep the manual recovery function only.
 })();
 
 
@@ -9966,7 +10063,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   window.__practiceAutoFetchDefinitionsV1 = true;
 
   const PREFETCH_CONCURRENCY = 4;
-  const BACKGROUND_POOL_LIMIT = 120;
+  const BACKGROUND_POOL_LIMIT = 12;
 
   function hasUsefulDefinition(w) {
     // VTC lecture records include their own definitions and should never be
@@ -10065,7 +10162,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     if (showProgress) showPracticePrefetchOverlay(total);
 
     async function worker() {
-      while (index < items.length) {
+      while (index < items.length && (!options.isCurrent || options.isCurrent())) {
         const w = items[index++];
         if (!w || hasUsefulDefinition(w)) {
           done++;
@@ -10088,14 +10185,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     }
 
     const workers = [];
-    const count = Math.min(PREFETCH_CONCURRENCY, Math.max(1, items.length));
+    const count = Math.min(showProgress ? PREFETCH_CONCURRENCY : 2, Math.max(1, items.length));
     for (let i = 0; i < count; i++) workers.push(worker());
 
     await Promise.all(workers);
-
-    try {
-      if (typeof saveAll === "function") saveAll();
-    } catch {}
 
     return { total, done, failed };
   }
@@ -10108,8 +10201,11 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
 
     if (!rest.length) return;
 
+    const originatingGame = window.game;
+    const isCurrent = () => !!originatingGame && window.game === originatingGame && !originatingGame.finalized && document.visibilityState !== "hidden";
     setTimeout(() => {
-      fetchWordsWithLimit(rest, { showProgress: false })
+      if (!isCurrent()) return;
+      fetchWordsWithLimit(rest, { showProgress: false, isCurrent })
         .then(result => {
           console.log("Background practice definition fetch complete:", result);
         })
@@ -14060,7 +14156,9 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   }
 
   function patchSettingsButtons() {
-    document.querySelectorAll("button, a, [role='button'], input[type='button'], input[type='submit']").forEach(el => {
+    const root = document.querySelector('.page[data-page="settings"]');
+    if (!root) return;
+    root.querySelectorAll("button, a, [role='button'], input[type='button'], input[type='submit']").forEach(el => {
       if (!isSettingsLoginButton(el)) return;
       if (el.__settingsBackendSignInOnlyV1) return;
 
@@ -14099,14 +14197,16 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   setTimeout(patchSettingsButtons, 1800);
   setTimeout(patchSettingsButtons, 3000);
 
-  const obs = new MutationObserver(() => {
-    if (window.__settingsBackendSignInPatchTimerV1) clearTimeout(window.__settingsBackendSignInPatchTimerV1);
-    window.__settingsBackendSignInPatchTimerV1 = setTimeout(patchSettingsButtons, 120);
-  });
-
-  try {
-    obs.observe(document.documentElement, { childList: true, subtree: true });
-  } catch {}
+  const settingsPage = document.querySelector('.page[data-page="settings"]');
+  // The capture fallback also handles dynamic sign-in controls. Watch only
+  // the settings page; avoid rescanning the whole app for every question.
+  if (settingsPage) {
+    const obs = new MutationObserver(() => {
+      clearTimeout(window.__settingsBackendSignInPatchTimerV1);
+      window.__settingsBackendSignInPatchTimerV1 = setTimeout(patchSettingsButtons, 120);
+    });
+    obs.observe(settingsPage, { childList: true, subtree: true });
+  }
 
   window.goBackendLoginFromSettings = goBackendLogin;
 
@@ -20816,7 +20916,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   });
 
   try {
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    observer.observe(document.body, { childList: true });
   } catch {}
 
   window.debugModeIntroReloadFix = function(){
@@ -21037,7 +21137,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   });
 
   try {
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    observer.observe(document.body, { childList: true });
   } catch {}
 
   window.debugSafeModeIntroWrapper = function(){
@@ -22556,16 +22656,23 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     }
     if (!["course", "part", "lecture", "tutorial", "workshop"].includes(exceptField) && wordsTaxonomyFilter.part.length
       && !wordsTaxonomyFilter.part.includes(taxonomy.partFilterValue?.(path))) return false;
-    const session = taxonomy.sessionInfoForPath?.(path);
-    for (const field of ["lecture", "tutorial", "workshop"]) {
-      if (exceptField !== "course" && field !== exceptField && wordsTaxonomyFilter[field] !== "__all") {
-        if (!session || session.type !== field || session.number !== wordsTaxonomyFilter[field]) return false;
+    if (exceptField !== "course") {
+      let session;
+      for (const field of ["lecture", "tutorial", "workshop"]) {
+        if (field !== exceptField && wordsTaxonomyFilter[field] !== "__all") {
+          session ||= taxonomy.sessionInfoForPath?.(path);
+          if (!session || session.type !== field || session.number !== wordsTaxonomyFilter[field]) return false;
+        }
       }
     }
     return true;
   }
 
   function wordHasVisiblePathV2(w, exceptField = "") {
+    // With no course/session/part constraints every word is eligible, so
+    // avoid rebuilding its exact taxonomy paths for each list/search render.
+    if (!selectedWordsCourses().length && !wordsTaxonomyFilter.part.length &&
+        ["lecture", "tutorial", "workshop"].every(field => wordsTaxonomyFilter[field] === "__all")) return true;
     const paths = typeof window.exactPracticePaths === "function" ? window.exactPracticePaths(w) : [];
     if (!paths.length) {
       if (exceptField === "course") return true;
@@ -22587,7 +22694,6 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   window.setWordsSkill = function(s) {
     wordsSkill = ["all", "meaning", "spelling", "visual"].includes(s) ? s : "all";
     try { localStorage.setItem(LS_KEYS.WORDS_SKILL, wordsSkill); } catch {}
-    if (typeof window.renderFilterPanel === "function") window.renderFilterPanel();
     if (typeof renderWords === "function") renderWords();
     window.updateHeaderButtons?.();
   };
@@ -22613,7 +22719,6 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       wordsTaxonomyFilter.part = [];
     }
     shuffledWordKeys = [];
-    window.renderFilterPanel?.();
     if (typeof renderWords === "function") renderWords();
     window.updateHeaderButtons?.();
   };
@@ -22622,7 +22727,6 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     wordsSourceFilter = Object.prototype.hasOwnProperty.call(WORDS_SOURCE_LABELS, s) ? s : "all";
     try { localStorage.setItem(WORDS_SOURCE_FILTER_KEY, wordsSourceFilter); } catch {}
     shuffledWordKeys = [];
-    if (typeof window.renderFilterPanel === "function") window.renderFilterPanel();
     if (typeof renderWords === "function") renderWords();
   };
 
@@ -22636,7 +22740,6 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       currentStatusFilter = value;
       currentQuick = null;
       shuffledWordKeys = [];
-      if (typeof window.renderFilterPanel === "function") window.renderFilterPanel();
       if (typeof renderWords === "function") renderWords();
       window.updateHeaderButtons?.();
       return;
@@ -22657,7 +22760,6 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     const counts = new Map();
     for (const word of wordsCountBase("course")) {
       const values = new Set((window.exactPracticePaths?.(word) || [])
-        .filter(path => wordHasVisiblePathV2({ ...word, exactSuggestedCombinedPaths: [path] }, "course"))
         .map(path => taxonomy.courseFilterValue?.(path)).filter(Boolean));
       for (const value of values) counts.set(value, (counts.get(value) || 0) + 1);
     }
@@ -22723,7 +22825,9 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   // Topic Group placeholder → Skill View → Practice Status.
   window.renderFilterPanel = function() {
     const body = document.getElementById("filterPanelBody");
-    if (!body) return;
+    // This panel is rebuilt on open, so expensive counts are unnecessary when
+    // it is hidden (especially on each unrelated practice state change).
+    if (!body || !filterPanelOpen) return;
     const allCount = wordsCountBase("level").length;
     const visibleWords = wordsCountBase("", true);
     const visualCount = (Array.isArray(words) ? words : []).filter(word =>
@@ -22797,7 +22901,6 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     currentStatusFilter = "__all";
     currentQuick = null;
     shuffledWordKeys = [];
-    window.renderFilterPanel();
     if (typeof renderWords === "function") renderWords();
     window.updateHeaderButtons?.();
   };
@@ -26517,6 +26620,35 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     document.head.appendChild(_ipStyle);
   } catch(e){}
 
+  // Shared overlay observer: watch class changes on the actual overlays and
+  // body (fixed shell), plus lazily mounted top-level overlays. This avoids
+  // both periodic selector scans and whole-document mutation callbacks.
+  var overlayStateCallbacks = new Set();
+  var watchedOverlays = new WeakSet();
+  var overlayStateSelector = "#sheet, .game-overlay, .history-overlay, #goalDayOverlayV2, #progressWordOverlay";
+  var overlayStateObserver = new MutationObserver(function(){
+    overlayStateCallbacks.forEach(function(callback){ callback(); });
+  });
+  function registerOverlayStateNodes(){
+    document.querySelectorAll(overlayStateSelector).forEach(function(node){
+      if (!watchedOverlays.has(node)) {
+        watchedOverlays.add(node);
+        overlayStateObserver.observe(node, {attributes:true, attributeFilter:["class"]});
+      }
+    });
+  }
+  overlayStateObserver.observe(document.body, {attributes:true, attributeFilter:["class"]});
+  registerOverlayStateNodes();
+  new MutationObserver(function(){
+    registerOverlayStateNodes();
+    overlayStateCallbacks.forEach(function(callback){ callback(); });
+  }).observe(document.body, {childList:true});
+  function watchOverlayState(callback){
+    overlayStateCallbacks.add(callback);
+    document.addEventListener("visibilitychange", callback);
+    callback();
+  }
+
   // iOS background-scroll lock. `body { overflow:hidden }` does NOT stop touch
   // scrolling on iOS; locking the body to position:fixed (while preserving the
   // scroll position) does. Active whenever a card sheet or info-panel overlay is
@@ -26543,7 +26675,17 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       s.position = ""; s.top = ""; s.left = ""; s.right = ""; s.width = "";
       window.scrollTo(0, savedY);
     }
-    setInterval(function(){ try { overlayOpen() ? lockBody() : unlockBody(); } catch(e){} }, 180);
+    // Overlay class changes are the signal, not a continuous short poll.
+    let queued = false;
+    function updateLock() {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        try { overlayOpen() ? lockBody() : unlockBody(); } catch(e){}
+      });
+    }
+    watchOverlayState(updateLock);
   })();
 
   // Old offline-goal code (restoreOfflineGoalSetup) references a bare global
@@ -26625,17 +26767,24 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   setInterval(function(){ try { if (window.game && window.persistActiveSession) window.persistActiveSession(); } catch(e){} }, 5000);
 
   // Lock background scroll whenever the word card OR any info-panel overlay is
-  // open, so scrolling the panel can't drag the page behind it (iOS PWA). Cheap
-  // poll — bulletproof against the many open/close entry points.
+  // open. Coalesce overlay changes by animation frame rather than polling.
   function syncOverlayScrollLock(){
     try {
       var open = !!document.querySelector("#sheet.show, .game-overlay.show, .history-overlay.show, #goalDayOverlayV2.show, #progressWordOverlay.show");
-      document.body.classList.toggle("overlay-open", open);
-      document.documentElement.classList.toggle("overlay-open", open);
+      if (document.body.classList.contains("overlay-open") !== open) document.body.classList.toggle("overlay-open", open);
+      if (document.documentElement.classList.contains("overlay-open") !== open) document.documentElement.classList.toggle("overlay-open", open);
     } catch(e){}
   }
-  setInterval(syncOverlayScrollLock, 250);
-  document.addEventListener("click", function(){ setTimeout(syncOverlayScrollLock, 50); }, true);
+  let scrollLockQueued = false;
+  function scheduleOverlayScrollLock(){
+    if (scrollLockQueued) return;
+    scrollLockQueued = true;
+    requestAnimationFrame(() => {
+      scrollLockQueued = false;
+      syncOverlayScrollLock();
+    });
+  }
+  watchOverlayState(scheduleOverlayScrollLock);
 
   // Bound the in-memory definition caches so a long session doesn't grow memory
   // until iOS evicts/reloads the tab. Evicted entries are simply re-fetched.

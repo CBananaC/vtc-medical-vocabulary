@@ -1,4 +1,4 @@
-const CACHE_NAME = "ielts-vocab-pwa-v93-20261223-background-audio-mix";
+const CACHE_NAME = "ielts-vocab-pwa-v94-20261223-performance";
 const VOCABULARY_MANIFEST_PATH = "/data/vocabulary-manifest.json";
 
 const APP_SHELL = [
@@ -13,7 +13,7 @@ const APP_SHELL = [
   "/ot-l8-fallback.js?v=20261210-vocab-import",
   "/ot-l8-target-conditions.js?v=20261215-ot-hints-audio",
   "/l9-taxonomy-fix.js?v=20261210-vocab-import",
-  "/app.js?v=20261223-background-audio-mix",
+  "/app.js?v=20261223-performance",
   "/styles.css?v=20261215-spelling-answer-edit"
 ];
 
@@ -32,7 +32,15 @@ async function cacheAppShell(cache) {
 
   const manifest = await manifestResponse.json();
   const datasetPaths = manifestDatasetPaths(manifest);
-  await Promise.all(datasetPaths.map(path => cache.add(path).catch(() => null)));
+  // Install in small batches so background cache warming does not flood the
+  // network while the foreground page is loading.
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, datasetPaths.length) }, async () => {
+    while (next < datasetPaths.length) {
+      const path = datasetPaths[next++];
+      try { if (!await cache.match(path)) await cache.add(path); } catch {}
+    }
+  }));
 }
 
 self.addEventListener("install", event => {
@@ -67,15 +75,24 @@ self.addEventListener("fetch", event => {
     || /^\/data\/.+\.json$/i.test(url.pathname)
     || /^\/whoami-assets\//.test(url.pathname);
 
+  // Explicitly versioned shell assets are immutable within this cache version.
+  // Keep navigation and vocabulary data network-first to retain freshness.
+  const versionedShell = url.searchParams.has("v") &&
+    APP_SHELL.some(path => new URL(path, self.location.origin).href === url.href);
+
   event.respondWith(
-    fetch(request)
-      .then(response => {
-        if (cacheable && response.ok) {
-          const copy = response.clone();
-          event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(cacheKey, copy)).catch(() => null));
-        }
-        return response;
-      })
+    (async () => {
+      if (versionedShell) {
+        const cached = await caches.open(CACHE_NAME).then(cache => cache.match(cacheKey)).catch(() => null);
+        if (cached) return cached;
+      }
+      const response = await fetch(request);
+      if (cacheable && response.ok) {
+        const copy = response.clone();
+        event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(cacheKey, copy)).catch(() => null));
+      }
+      return response;
+    })()
       .catch(() => caches.match(cacheKey).then(cached => {
         if (cached) return cached;
         if (request.mode === "navigate") return caches.match("/index.html");
