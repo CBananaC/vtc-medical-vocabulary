@@ -1,5 +1,5 @@
 /* Complete, versioned offline catalogue. Never cache authentication or sync traffic. */
-const CACHE_NAME = "ielts-vocab-pwa-v98-20261224-offline";
+const CACHE_NAME = "ielts-vocab-pwa-v99-20261224-offline";
 const RUNTIME_CACHE = "vtc-vocab-runtime-v1";
 const MANIFEST = "/data/vocabulary-manifest.json";
 const READY = "/__vtc_offline_ready__";
