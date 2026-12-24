@@ -1,102 +1,212 @@
-const CACHE_NAME = "ielts-vocab-pwa-v96-20261223-multi-device-sync";
-const VOCABULARY_MANIFEST_PATH = "/data/vocabulary-manifest.json";
-
+/* Complete, versioned offline catalogue. Never cache authentication or sync traffic. */
+const CACHE_NAME = "ielts-vocab-pwa-v97-20261224-offline";
+const RUNTIME_CACHE = "vtc-vocab-runtime-v1";
+const MANIFEST = "/data/vocabulary-manifest.json";
+const READY = "/__vtc_offline_ready__";
+const APP_VERSION = "20261224-offline";
 const APP_SHELL = [
-  "/",
-  "/index.html",
-  VOCABULARY_MANIFEST_PATH,
-  "/manifest.webmanifest",
-  "/icon.png",
-  "/apple-touch-icon.png",
-  "/icon-192.png",
-  "/icon-512.png",
+  "/index.html", MANIFEST, "/manifest.webmanifest", "/icon.png",
+  "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png",
   "/ot-l8-fallback.js?v=20261210-vocab-import",
   "/ot-l8-target-conditions.js?v=20261215-ot-hints-audio",
   "/l9-taxonomy-fix.js?v=20261210-vocab-import",
-  "/app.js?v=20261223-multi-device-sync",
+  "/app.js?v=" + APP_VERSION,
   "/styles.css?v=20261215-spelling-answer-edit"
 ];
+const shellKeys = new Set(APP_SHELL.map(path => new URL(path, self.location.origin).href));
 
-function manifestDatasetPaths(manifest) {
-  const datasets = Array.isArray(manifest?.datasets) ? manifest.datasets : [];
-  return datasets
-    .map(dataset => String(dataset?.path || "").trim())
-    .filter(path => /^data\/[^/]+\/[^/]+\/[^/]+\.json$/i.test(path))
-    .map(path => `/${path}`);
+function datasetPaths(manifest) {
+  const datasets = manifest?.datasets;
+  if (!Array.isArray(datasets) || !datasets.length) throw new Error("Empty vocabulary manifest");
+  const paths = datasets.map(d => String(d?.path || "").trim());
+  if (paths.some(p => !/^data\/[^/]+\/[^/]+\/[^/]+\.json$/i.test(p))) throw new Error("Invalid vocabulary path");
+  return [...new Set(paths)].map(p => "/" + p);
 }
 
-async function cacheAppShell(cache) {
-  await cache.addAll(APP_SHELL);
-  const manifestResponse = await cache.match(VOCABULARY_MANIFEST_PATH);
-  if (!manifestResponse) return;
+async function network(request, timeout = 12000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    // Consume the body within the deadline too, especially on a slow connection.
+    const response = await fetch(request, { signal: controller.signal });
+    if (!response.ok) return response;
+    const bytes = await response.arrayBuffer();
+    const headers = new Headers(response.headers);
+    headers.delete("Content-Encoding");
+    headers.delete("Content-Length");
+    return new Response(bytes, { status: response.status, statusText: response.statusText, headers });
+  } finally { clearTimeout(timer); }
+}
 
-  const manifest = await manifestResponse.json();
-  const datasetPaths = manifestDatasetPaths(manifest);
-  // Install in small batches so background cache warming does not flood the
-  // network while the foreground page is loading.
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(4, datasetPaths.length) }, async () => {
-    while (next < datasetPaths.length) {
-      const path = datasetPaths[next++];
-      try { if (!await cache.match(path)) await cache.add(path); } catch {}
-    }
+async function saveRequired(cache, path) {
+  const response = await network(new Request(new URL(path, self.location.origin), { cache: "reload", credentials: "same-origin" }));
+  if (!response.ok) throw new Error("Download failed: " + path);
+  const type = response.headers.get("Content-Type") || "";
+  if (path.endsWith(".json") || path.endsWith(".webmanifest")) {
+    if (!/json|manifest/i.test(type)) throw new Error("Expected JSON: " + path);
+    await response.clone().json();
+  } else if (path === "/index.html") {
+    const html = await response.clone().text();
+    if (!html.includes("/app.js?v=" + APP_VERSION)) throw new Error("Deployment version not ready");
+  } else if (path.includes(".js?")) {
+    if (!/javascript|ecmascript/i.test(type)) throw new Error("Expected script: " + path);
+  } else if (path.includes(".css?")) {
+    if (!/css/i.test(type)) throw new Error("Expected stylesheet: " + path);
+  } else if (path.endsWith(".png") && !type.startsWith("image/")) {
+    throw new Error("Expected image: " + path);
+  }
+  await cache.put(path, response);
+}
+
+async function runPool(paths, work) {
+  let index = 0;
+  const results = await Promise.allSettled(Array.from({length: Math.min(6, paths.length)}, async () => {
+    while (index < paths.length) await work(paths[index++]);
+  }));
+  const failure = results.find(r => r.status === "rejected");
+  if (failure) throw failure.reason;
+}
+
+async function installCatalogue(missingOnly = false) {
+  const cache = await caches.open(CACHE_NAME);
+  // A failed installation must never advertise a partial cache as usable.
+  await cache.delete(READY);
+  const save = async path => {
+    if (!missingOnly || !await cache.match(path)) await saveRequired(cache, path);
+  };
+  await runPool(APP_SHELL, save);
+  const manifest = await (await cache.match(MANIFEST)).json();
+  const paths = datasetPaths(manifest);
+  await runPool(paths, save);
+  await cache.put(READY, new Response(JSON.stringify({ version: APP_VERSION, datasets: paths.length }), {
+    headers: {"Content-Type": "application/json"}
   }));
 }
 
 self.addEventListener("install", event => {
-  self.skipWaiting();
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cacheAppShell(cache).catch(() => null))
-  );
+  event.waitUntil((async () => {
+    await installCatalogue();
+    await self.skipWaiting();
+  })());
+});
+self.addEventListener("activate", event => {
+  event.waitUntil((async () => {
+    await self.clients.claim();
+    // Keep the immediately preceding cache for tabs that still use its HTML
+    // and scripts. Only remove older versions after a complete installation.
+    const old = (await caches.keys()).filter(k => k.startsWith("ielts-vocab-pwa-") && k !== CACHE_NAME);
+    await Promise.all(old.slice(0, -1).map(k => caches.delete(k)));
+  })());
 });
 
-self.addEventListener("activate", event => {
-  event.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(keys.filter(key => key.startsWith("ielts-vocab-pwa-") && key !== CACHE_NAME).map(key => caches.delete(key)))
-    )
-  );
-  self.clients.claim();
+async function catalogueStatus() {
+  const cache = await caches.open(CACHE_NAME);
+  const marker = await cache.match(READY);
+  if (!marker) return {ready:false};
+  try {
+    const details = await marker.json();
+    const paths = datasetPaths(await (await cache.match(MANIFEST)).json());
+    const all = await Promise.all([...APP_SHELL, ...paths].map(p => cache.match(p)));
+    return {...details, ready: all.every(Boolean)};
+  } catch { return {ready:false}; }
+}
+self.addEventListener("message", event => {
+  if (!event.ports[0]) return;
+  if (event.data?.type === "VTC_OFFLINE_STATUS") {
+    event.waitUntil(catalogueStatus().then(status => event.ports[0].postMessage(status)));
+  } else if (event.data?.type === "VTC_OFFLINE_REPAIR") {
+    event.waitUntil(installCatalogue(true).then(catalogueStatus, () => ({ready:false}))
+      .then(status => event.ports[0].postMessage(status)));
+  }
 });
+
+function stableKey(url) {
+  const stable = new URL(url);
+  stable.searchParams.delete("ts");
+  return stable.href;
+}
+
+async function cacheStatic(key, request, navigation) {
+  const cached = await caches.open(CACHE_NAME).then(c => c.match(key)).catch(() => null);
+  if (cached) return cached;
+  // Old page scripts may still be requested during an upgrade.
+  if (!navigation && new URL(key).searchParams.has("v")) {
+    const previous = await caches.match(key).catch(() => null);
+    if (previous) return previous;
+  }
+  return network(request);
+}
+
+let runtimeWrites = Promise.resolve();
+function storeRuntime(key, response) {
+  const task = runtimeWrites.catch(() => {}).then(async () => {
+    const cache = await caches.open(RUNTIME_CACHE);
+    await cache.put(key, response);
+    const keys = await cache.keys();
+    // Cache previously played audio and fetched dictionary entries, without
+    // silently pre-generating thousands of paid TTS calls.
+    const clips = keys.filter(k => new URL(k.url).pathname === "/api/audio");
+    const dictionaries = keys.filter(k => /^\/api\/define(?:-easy|-medical)?$/.test(new URL(k.url).pathname));
+    for (const list of [clips, dictionaries]) {
+      await Promise.all(list.slice(0, Math.max(0, list.length - 300)).map(k => cache.delete(k)));
+    }
+  });
+  runtimeWrites = task;
+  return task;
+}
+
+async function runtimeResponse(event, url) {
+  const key = stableKey(url);
+  const cached = await caches.open(RUNTIME_CACHE).then(c => c.match(key)).catch(() => null);
+  const generated = url.pathname === "/api/generated-vocab";
+  // Generated vocabulary may change online; optional dictionary/audio are
+  // cache-first and available offline after they have been requested once.
+  if (cached && !generated) return cached;
+  // Generated words update in the background when a previous snapshot exists.
+  if (cached && generated) {
+    event.waitUntil((async () => {
+      try {
+        const res = await network(event.request, 3000);
+        if (res.ok && /json/i.test(res.headers.get("Content-Type") || "")) {
+          await res.clone().json();
+          await storeRuntime(key, res);
+        }
+      } catch {}
+    })());
+    return cached;
+  }
+  try {
+    const response = await network(event.request, generated ? 3000 : 10000);
+    if (response.ok && /json/i.test(response.headers.get("Content-Type") || "")) {
+      await response.clone().json();
+      const copy = response.clone();
+      event.waitUntil(storeRuntime(key, copy).catch(() => {}));
+      return response;
+    }
+    return cached || response;
+  } catch {
+    return cached || (generated
+      ? new Response(JSON.stringify({items:[]}), {headers:{"Content-Type":"application/json"}})
+      : new Response(JSON.stringify({detail:"Not downloaded. Internet is required for this item."}), {
+          status:503, headers:{"Content-Type":"application/json"}
+        }));
+  }
+}
 
 self.addEventListener("fetch", event => {
   const request = event.request;
-
-  if (request.method !== "GET") return;
-
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
-  // Startup adds a fresh timestamp to every dataset request. Cache those under
-  // one stable key instead of accumulating another complete vocabulary copy.
-  const cacheUrl = new URL(url);
-  cacheUrl.searchParams.delete("ts");
-  const cacheKey = cacheUrl.href;
-  const cacheable = APP_SHELL.some(path => new URL(path, self.location.origin).pathname === url.pathname)
-    || /^\/data\/.+\.json$/i.test(url.pathname)
-    || /^\/whoami-assets\//.test(url.pathname);
-
-  // Explicitly versioned shell assets are immutable within this cache version.
-  // Keep navigation and vocabulary data network-first to retain freshness.
-  const versionedShell = url.searchParams.has("v") &&
-    APP_SHELL.some(path => new URL(path, self.location.origin).href === url.href);
-
-  event.respondWith(
-    (async () => {
-      if (versionedShell) {
-        const cached = await caches.open(CACHE_NAME).then(cache => cache.match(cacheKey)).catch(() => null);
-        if (cached) return cached;
-      }
-      const response = await fetch(request);
-      if (cacheable && response.ok) {
-        const copy = response.clone();
-        event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(cacheKey, copy)).catch(() => null));
-      }
-      return response;
-    })()
-      .catch(() => caches.match(cacheKey).then(cached => {
-        if (cached) return cached;
-        if (request.mode === "navigate") return caches.match("/index.html");
-        return Response.error();
-      }))
-  );
+  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  // Only explicit, non-account vocabulary lookups are cacheable. Never cache
+  // /api/sync, OAuth, Drive, health, or any mutation.
+  if (/^\/api\/(audio|define|define-easy|define-medical|generated-vocab)$/.test(url.pathname)) {
+    event.respondWith(runtimeResponse(event, url));
+    return;
+  }
+  if (url.pathname.startsWith("/api/")) return;
+  const navigation = request.mode === "navigate" && ["/", "/index.html"].includes(url.pathname);
+  const key = navigation ? new URL("/index.html", url.origin).href : stableKey(url);
+  if (navigation || shellKeys.has(key) || /^\/data\/.+\.json$/i.test(url.pathname)) {
+    event.respondWith(cacheStatic(key, request, navigation));
+  }
 });

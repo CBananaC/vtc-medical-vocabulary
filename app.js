@@ -126,36 +126,44 @@ function manifestDatasetPaths(manifest) {
     .filter(Boolean);
 }
 
+// Bound the whole first catalogue download, not each batch independently.
 async function loadBundledVocabularyLists() {
   const stamp = Date.now();
-  const manifestResponse = await fetch(`${VOCABULARY_MANIFEST_PATH}?ts=${stamp}`);
-  if (!manifestResponse.ok) {
-    throw new Error(`Vocabulary manifest request failed: ${manifestResponse.status}`);
-  }
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 14000);
+  try {
+    const manifestResponse = await fetch(`${VOCABULARY_MANIFEST_PATH}?ts=${stamp}`, {signal:controller.signal});
+    if (!manifestResponse.ok) {
+      throw new Error(`Vocabulary manifest request failed: ${manifestResponse.status}`);
+    }
 
-  const manifest = await manifestResponse.json();
-  const datasets = manifestDatasetPaths(manifest);
-  if (!datasets.length) throw new Error("Vocabulary manifest contains no datasets");
+    const manifest = await manifestResponse.json();
+    const datasets = manifestDatasetPaths(manifest);
+    if (!datasets.length) throw new Error("Vocabulary manifest contains no datasets");
 
-  // Bounded parallel I/O, preserving manifest order for the existing merge.
-  // A slow or malformed dataset must not discard other successful lectures.
-  const bundledLists = new Array(datasets.length);
-  let nextIndex = 0;
-  async function worker() {
-    while (nextIndex < datasets.length) {
-      const index = nextIndex++;
-      const dataset = datasets[index];
-      try {
-        const response = await fetch(`${dataset.path}?ts=${stamp}`);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        bundledLists[index] = extractWords(await response.json(), dataset);
-      } catch (err) {
-        console.warn("Bundled vocabulary request failed:", dataset.path, err);
+    // Bounded parallel I/O, preserving manifest order for the existing merge.
+    // A slow or malformed dataset must not discard other successful lectures.
+    const bundledLists = new Array(datasets.length);
+    let nextIndex = 0;
+    async function worker() {
+      while (nextIndex < datasets.length && !controller.signal.aborted) {
+        const index = nextIndex++;
+        const dataset = datasets[index];
+        try {
+          const response = await fetch(`${dataset.path}?ts=${stamp}`, {signal:controller.signal});
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          bundledLists[index] = extractWords(await response.json(), dataset);
+        } catch (err) {
+          console.warn("Bundled vocabulary request failed:", dataset.path, err);
+        }
       }
     }
-  }
-  await Promise.all(Array.from({ length: Math.min(6, datasets.length) }, worker));
-  return bundledLists.filter(Boolean);
+    await Promise.all(Array.from({ length: Math.min(6, datasets.length) }, worker));
+    const loaded = bundledLists.filter(Boolean);
+    window.__vocabCatalogueLoad = {loaded:loaded.length, total:datasets.length};
+    if (!loaded.length) throw new Error("No vocabulary datasets could be loaded");
+    return loaded;
+  } finally { clearTimeout(deadline); }
 }
 
 // --- Console noise filter (opt-out) -----------------------------------------
@@ -204,21 +212,19 @@ async function loadBundledVocabularyLists() {
       btn.setAttribute("aria-busy", "true");
     });
 
+    // Keep the last complete offline copy. A refresh must not erase it.
+    if (navigator.onLine === false) {
+      toast("Offline — your downloaded vocabulary is still available");
+      buttons.forEach(btn => { btn.disabled = false; btn.classList.remove("is-refreshing"); btn.removeAttribute("aria-busy"); });
+      return;
+    }
     try {
       if (navigator.serviceWorker?.getRegistrations) {
         const registrations = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(registrations.map(reg => reg.update().catch(() => null)));
-      }
-      if (window.caches?.keys) {
-        const cacheNames = await caches.keys();
-        await Promise.all(
-          cacheNames
-            .filter(name => name.startsWith("ielts-vocab-pwa-"))
-            .map(name => caches.delete(name))
-        );
+        await Promise.race([Promise.all(registrations.map(reg => reg.update().catch(() => null))), new Promise(resolve => setTimeout(resolve, 2500))]);
       }
     } catch (err) {
-      console.warn("UI refresh cache cleanup failed; reloading anyway:", err);
+      console.warn("App update check failed; reloading anyway:", err);
     }
 
     // Query-bust the document itself. This does not alter app data and also
@@ -1125,11 +1131,12 @@ function ensureProgressRecords() {
    ============================================================ */
 async function bootstrap() {
   loadState();
-  // Fetch the generated vocabulary alongside the bundled lecture requests.
-  const generatedRequest = fetch("/api/generated-vocab?ts=" + Date.now()).catch(err => {
-    console.warn("Could not load generated vocabulary:", err);
-    return null;
-  });
+  // Optional generated vocabulary must not hold the entire UI hostage.
+  const generatedController = new AbortController();
+  const generatedTimeout = setTimeout(() => generatedController.abort(), 3500);
+  const generatedRequest = fetch("/api/generated-vocab?ts=" + Date.now(), {signal:generatedController.signal})
+    .then(res => res?.ok ? res.json() : null).catch(() => null)
+    .finally(() => clearTimeout(generatedTimeout));
   try {
     const bundledLists = await loadBundledVocabularyLists();
     words = mergeWordLists([], bundledLists.flat());
@@ -1137,19 +1144,26 @@ async function bootstrap() {
     console.warn("Could not load bundled vocabulary:", e);
   }
 
-  try {
-    const genRes = await generatedRequest;
-    if (genRes?.ok) {
-      const genJson = await genRes.json();
-      const generated = extractWords({ items: (genJson.items || []) });
-      words = mergeWordLists(words, generated);
-      words = cleanLoadedVocabularyItems(words);
-      applyGeneratedOrdering(genJson.items || []);
-    }
-  } catch (e) {
-    console.warn("Could not load generated vocabulary:", e);
+  function mergeGenerated(genJson) {
+    if (!genJson?.items?.length) return false;
+    const generated = extractWords({ items: genJson.items });
+    words = cleanLoadedVocabularyItems(mergeWordLists(words, generated));
+    applyGeneratedOrdering(genJson.items);
+    return true;
   }
+  const pendingGenerated = Symbol("pending");
+  let genJson = null;
+  try {
+    // Don't make a fast cached launch wait for an optional Cloud Run request.
+    genJson = await Promise.race([generatedRequest, new Promise(resolve =>
+      setTimeout(() => resolve(pendingGenerated), 250))]);
+    if (genJson !== pendingGenerated) mergeGenerated(genJson);
+  } catch (e) { console.warn("Could not load generated vocabulary:", e); }
   words = mergeWordLists(words, readImportedVocabulary(), { imported: true });
+  if (!words.length) {
+    window.showVocabStartupError?.("Vocabulary could not be downloaded. Connect to the internet and try again.");
+    return;
+  }
   ensureProgressRecords();
   saveAll();
   setView(viewMode, true);
@@ -1157,8 +1171,25 @@ async function bootstrap() {
   setupSheetGestures();
   setupAutoAdvance();
   updateWordsStickyHeight();
-  setTimeout(() => $("boot").classList.add("hide"), 200);
+  window.__vocabStartupRendered = true;
+  document.body.classList.add("app-ready");
+  $("boot").classList.add("hide");
+  window.hideVocabStartupError?.();
+  const result = window.__vocabCatalogueLoad;
+  if (result && result.loaded < result.total) {
+    toast("Some lectures could not load. Retry after reconnecting.");
+  }
   updateGreeting();
+  if (genJson === pendingGenerated) {
+    generatedRequest.then(result => {
+      if (!mergeGenerated(result)) return;
+      words = mergeWordLists(words, readImportedVocabulary(), { imported:true });
+      // Never replace an active practice queue or word-card view.
+      if (!window.game && !document.getElementById("sheet")?.classList.contains("show")) {
+        try { renderFilterPanel(); renderWords(); renderPracticeRoot(); } catch {}
+      }
+    }).catch(e => console.warn("Could not merge optional vocabulary:", e));
+  }
 }
 
 function updateGreeting() {
@@ -5105,7 +5136,10 @@ function advanceToNextWord() {
   }
 }
 
-bootstrap();
+bootstrap().catch(err => {
+  console.error("Vocabulary startup failed:", err);
+  window.showVocabStartupError?.("The app could not finish loading. Try again; your saved progress is unchanged.");
+});
 
 
 
@@ -17990,6 +18024,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   window.__recovery2RestoreUiInstalled = true;
 
   function hasWordsLoaded() {
+    if (!window.__vocabStartupRendered) return false;
     try {
       if (Array.isArray(words) && words.length > 0) return true;
     } catch {}
@@ -26471,6 +26506,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   function doSync(reason, opts){
     opts = opts || {};
     var manual = !!opts.redirect || /manual/.test(String(reason||""));
+    if (navigator.onLine === false) {
+      if (manual) { try { toast("Offline — changes remain on this device"); } catch(e){} }
+      return Promise.resolve({ status:"offline", reason:reason });
+    }
     // Never disrupt an open word card with a background sync's re-render. Defer
     // until the card is closed (closeSheet kicks a sync if changes are pending).
     if (!manual && window.game && document.visibilityState !== "hidden") {
@@ -26941,7 +26980,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   }, 15000);
   window.addEventListener("beforeunload", function(){
     try { window.persistActiveSession && window.persistActiveSession(); } catch(e){}
-    if (lsGet(K.PENDING) === "1") { try { navigator.sendBeacon && navigator.sendBeacon("/api/sync/merge", new Blob([JSON.stringify({ payload: buildPayload("beforeunload") })], { type:"application/json" })); } catch(e){} }
+    if (navigator.onLine !== false && lsGet(K.PENDING) === "1") { try { navigator.sendBeacon && navigator.sendBeacon("/api/sync/merge", new Blob([JSON.stringify({ payload: buildPayload("beforeunload") })], { type:"application/json" })); } catch(e){} }
   });
 
   // ---- public API / compatibility shims -----------------------------------

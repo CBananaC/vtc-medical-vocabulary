@@ -7,7 +7,7 @@
 <title>VTC Medical Vocabulary</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700;9..144,900&family=Nunito:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700;9..144,900&family=Nunito:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="VTC Medical Vocabulary">
@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
 <link rel="stylesheet" href="/styles.css?v=20261215-spelling-answer-edit">
-<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="https://accounts.google.com/gsi/client" async></script>
 </head>
 <body>
 
@@ -24,8 +24,31 @@
 
   <div class="boot" id="boot">
     <div class="b1">📚 Vocab</div>
-    <div class="b2">Loading your words…</div>
+    <div class="b2" id="bootStatus" role="status" style="max-width:85%;text-align:center">Loading your words…</div>
+    <button type="button" id="bootRetry" hidden style="margin-top:16px;padding:10px 20px;border-radius:12px;border:1px solid currentColor;background:transparent;color:inherit;font:inherit">Try again</button>
   </div>
+
+<script>
+(function(){
+  const boot = document.getElementById("boot");
+  const bootNote = document.getElementById("bootStatus");
+  const retry = document.getElementById("bootRetry");
+
+  window.showVocabStartupError = message => {
+    if (window.__vocabStartupRendered) return;
+    bootNote.textContent = message;
+    retry.hidden = false;
+  };
+  window.hideVocabStartupError = () => { retry.hidden = true; };
+  retry.addEventListener("click", () => location.reload());
+  // Also covers script-download failure, or unexpected errors outside bootstrap.
+  setTimeout(() => {
+    if (!window.__vocabStartupRendered) window.showVocabStartupError(
+      "Loading is taking too long. Check your connection or try again.");
+  }, 16000);
+
+})();
+</script>
 
   <div class="screen">
     <!-- ===== HOME ===== -->
@@ -124,6 +147,14 @@
             <span class="chev" aria-hidden="true">›</span>
           </button>
           <div id="vocabImportStatus" class="vocab-import-status" role="status"></div>
+        </div>
+
+        <div class="settings-group-label">Offline access</div>
+        <div class="settings-group">
+          <div class="settings-row">
+            <div class="l">Offline vocabulary<div class="desc" id="offlineStatusDesc" role="status">Checking download…</div></div>
+            <button type="button" id="offlineDownloadBtn" style="font:inherit;padding:7px 10px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit">Download / retry</button>
+          </div>
         </div>
 
         <div class="settings-group-label">Cloud sync</div>
@@ -453,6 +484,96 @@
   };
 })();
 </script>
-<script src="/app.js?v=20261223-multi-device-sync"></script>
+<script>
+(function(){
+  "use strict";
+  const status = document.getElementById("offlineStatusDesc");
+  const button = document.getElementById("offlineDownloadBtn");
+  let registration, busy = false, checkId = 0;
+  const version = "20261224-offline";
+
+  function workerRequest(type, timeout = 3000) {
+    const worker = navigator.serviceWorker.controller;
+    if (!worker) return Promise.resolve({ready:false});
+    return new Promise(resolve => {
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => { channel.port1.close(); resolve({ready:false}); }, timeout);
+      channel.port1.onmessage = event => {
+        clearTimeout(timer);
+        channel.port1.close();
+        resolve(event.data || {ready:false});
+      };
+      try { worker.postMessage({type}, [channel.port2]); }
+      catch { clearTimeout(timer); channel.port1.close(); resolve({ready:false}); }
+    });
+  }
+
+  async function check() {
+    const id = ++checkId;
+    if (!("serviceWorker" in navigator)) {
+      status.textContent = "Offline storage is not supported in this browser.";
+      button.disabled = true;
+      return;
+    }
+    const data = await workerRequest("VTC_OFFLINE_STATUS");
+    if (id !== checkId || busy) return;
+    const offline = navigator.onLine === false;
+    if (data.ready && data.version === version) {
+      status.textContent = offline
+        ? "Offline — vocabulary available. Progress is saved on this device."
+        : "Ready for offline use — all course vocabulary downloaded. Previously played audio is available if cached.";
+      button.textContent = "Check offline copy";
+      button.disabled = offline;
+    } else {
+      status.textContent = offline
+        ? "Not fully downloaded. Connect to the internet first."
+        : registration?.installing
+          ? "Downloading vocabulary for offline use…"
+          : "Not ready yet. Download the vocabulary while online.";
+      button.textContent = "Download / retry";
+      button.disabled = offline;
+    }
+  }
+
+  function watch(reg) {
+    registration = reg;
+    const track = worker => worker?.addEventListener("statechange", check);
+    track(reg.installing);
+    reg.addEventListener("updatefound", () => { track(reg.installing); check(); });
+  }
+
+  async function setup() {
+    if (!("serviceWorker" in navigator)) return check();
+    try {
+      watch(await navigator.serviceWorker.register("/sw.js", {scope:"/", updateViaCache:"none"}));
+    } catch (error) { console.warn("Offline setup failed:", error); }
+    check();
+  }
+
+  button.addEventListener("click", async () => {
+    if (busy || navigator.onLine === false) return;
+    busy = true;
+    button.disabled = true;
+    status.textContent = "Checking / downloading offline vocabulary…";
+    try {
+      if (!registration) await setup();
+      if (registration) await registration.update().catch(() => {});
+      const data = await workerRequest("VTC_OFFLINE_STATUS");
+      if (!data.ready && navigator.serviceWorker.controller?.scriptURL?.endsWith("/sw.js")) {
+        await workerRequest("VTC_OFFLINE_REPAIR", 90000);
+      }
+    } finally { busy = false; button.disabled = false; check(); }
+  });
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("controllerchange", check);
+    window.addEventListener("online", () => { if (!registration) setup(); else check(); });
+    window.addEventListener("offline", check);
+    window.addEventListener("pageshow", check);
+  }
+  setup();
+})();
+</script>
+<script src="/app.js?v=20261224-offline"></script>
 </body>
 </html>
