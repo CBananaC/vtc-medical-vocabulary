@@ -86,6 +86,16 @@ async function installCatalogue(missingOnly = false) {
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
     await installCatalogue();
+    // Save a snapshot of optional server-generated vocabulary as well.
+    // Failure here must not prevent the bundled courses from working offline.
+    try {
+      const url = new URL("/api/generated-vocab", self.location.origin);
+      const response = await network(new Request(url, {cache:"no-store"}), 1800);
+      if (response.ok && /json/i.test(response.headers.get("Content-Type") || "")) {
+        const payload = await response.clone().json();
+        if (Array.isArray(payload?.items)) await storeRuntime(url.href, response);
+      }
+    } catch {}
     await self.skipWaiting();
   })());
 });
