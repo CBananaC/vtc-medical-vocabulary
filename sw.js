@@ -1,17 +1,17 @@
 /* Complete, versioned offline catalogue. Never cache authentication or sync traffic. */
-const CACHE_NAME = "ielts-vocab-pwa-v99-20261224-offline";
+const CACHE_NAME = "ielts-vocab-pwa-v100-20261225-app-update";
 const RUNTIME_CACHE = "vtc-vocab-runtime-v1";
 const MANIFEST = "/data/vocabulary-manifest.json";
 const READY = "/__vtc_offline_ready__";
-const APP_VERSION = "20261224-offline";
+const APP_VERSION = "20261225-app-update";
 const APP_SHELL = [
   "/index.html", MANIFEST, "/manifest.webmanifest", "/icon.png",
   "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png",
   "/ot-l8-fallback.js?v=20261210-vocab-import",
   "/ot-l8-target-conditions.js?v=20261215-ot-hints-audio",
   "/l9-taxonomy-fix.js?v=20261210-vocab-import",
-  "/app.js?v=20261224-offline",
-  "/styles.css?v=20261215-spelling-answer-edit"
+  "/app.js?v=20261225-app-update",
+  "/styles.css?v=20261225-app-update"
 ];
 const shellKeys = new Set(APP_SHELL.map(path => new URL(path, self.location.origin).href));
 
@@ -124,6 +124,8 @@ self.addEventListener("message", event => {
   if (!event.ports[0]) return;
   if (event.data?.type === "VTC_OFFLINE_STATUS") {
     event.waitUntil(catalogueStatus().then(status => event.ports[0].postMessage(status)));
+  } else if (event.data?.type === "VTC_APP_VERSION") {
+    event.ports[0].postMessage({version: APP_VERSION});
   } else if (event.data?.type === "VTC_OFFLINE_REPAIR") {
     event.waitUntil(installCatalogue(true).then(catalogueStatus, () => ({ready:false}))
       .then(status => event.ports[0].postMessage(status)));
@@ -136,11 +138,28 @@ function stableKey(url) {
   return stable.href;
 }
 
-async function cacheStatic(key, request, navigation) {
+async function appNavigation(request, url) {
+  const cache = await caches.open(CACHE_NAME).catch(() => null);
+  const savedPage = await cache?.match("/index.html").catch(() => null);
+  const refreshRequestedAt = Number(url.searchParams.get("ui_refresh"));
+  const recentRefresh = refreshRequestedAt > Date.now() - 30000;
+  const timeout = !savedPage || recentRefresh ? 12000 : 1500;
+  try {
+    const response = await network(new Request(request, {cache: "no-store"}), timeout);
+    const contentType = response.headers.get("Content-Type") || "";
+    if (response.ok && /text\/html/i.test(contentType)) return response;
+    if (!savedPage) return response;
+  } catch {
+    if (!savedPage) return Response.error();
+  }
+  return savedPage;
+}
+
+async function cacheStatic(key, request) {
   const cached = await caches.open(CACHE_NAME).then(c => c.match(key)).catch(() => null);
   if (cached) return cached;
   // Old page scripts may still be requested during an upgrade.
-  if (!navigation && new URL(key).searchParams.has("v")) {
+  if (new URL(key).searchParams.has("v")) {
     const previous = await caches.match(key).catch(() => null);
     if (previous) return previous;
   }
@@ -215,8 +234,12 @@ self.addEventListener("fetch", event => {
   }
   if (url.pathname.startsWith("/api/")) return;
   const navigation = request.mode === "navigate" && ["/", "/index.html"].includes(url.pathname);
-  const key = navigation ? new URL("/index.html", url.origin).href : stableKey(url);
-  if (navigation || shellKeys.has(key) || /^\/data\/.+\.json$/i.test(url.pathname)) {
-    event.respondWith(cacheStatic(key, request, navigation));
+  if (navigation) {
+    event.respondWith(appNavigation(request, url));
+    return;
+  }
+  const key = stableKey(url);
+  if (shellKeys.has(key) || /^\/data\/.+\.json$/i.test(url.pathname)) {
+    event.respondWith(cacheStatic(key, request));
   }
 });

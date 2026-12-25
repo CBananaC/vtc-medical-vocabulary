@@ -15,7 +15,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-<link rel="stylesheet" href="/styles.css?v=20261215-spelling-answer-edit">
+<link rel="stylesheet" href="/styles.css?v=20261225-app-update">
 <script src="https://accounts.google.com/gsi/client" async></script>
 </head>
 <body>
@@ -489,8 +489,8 @@
   "use strict";
   const status = document.getElementById("offlineStatusDesc");
   const button = document.getElementById("offlineDownloadBtn");
-  let registration, busy = false, checkId = 0;
-  const version = "20261224-offline";
+  let registration, busy = false, checkId = 0, lastUpdateCheck = 0;
+  const version = "20261225-app-update";
 
   function workerRequest(type, timeout = 3000) {
     const worker = navigator.serviceWorker.controller;
@@ -542,10 +542,32 @@
     reg.addEventListener("updatefound", () => { track(reg.installing); check(); });
   }
 
+  function checkForUpdate() {
+    if (!registration || navigator.onLine === false || document.visibilityState === "hidden") return;
+    const now = Date.now();
+    if (now - lastUpdateCheck < 60000) return;
+    lastUpdateCheck = now;
+    registration.update().catch(() => {});
+  }
+
+  async function onControllerChange() {
+    check();
+    const {version: activeVersion} = await workerRequest("VTC_APP_VERSION");
+    if (!activeVersion || activeVersion === version || document.getElementById("appUpdateButton")) return;
+    const update = document.createElement("button");
+    update.id = "appUpdateButton";
+    update.type = "button";
+    update.textContent = "App update ready · Reload";
+    update.style.cssText = "position:fixed;top:calc(env(safe-area-inset-top, 0px) + 8px);left:50%;transform:translateX(-50%);z-index:1000;padding:8px 14px;border:1px solid #fff;border-radius:20px;background:#5e32b2;color:#fff;font:inherit;white-space:nowrap";
+    update.addEventListener("click", event => window.refreshAppUi(event));
+    document.body.append(update);
+  }
+
   async function setup() {
     if (!("serviceWorker" in navigator)) return check();
     try {
       watch(await navigator.serviceWorker.register("/sw.js", {scope:"/", updateViaCache:"none"}));
+      checkForUpdate();
     } catch (error) { console.warn("Offline setup failed:", error); }
     check();
   }
@@ -566,14 +588,19 @@
   });
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.addEventListener("controllerchange", check);
-    window.addEventListener("online", () => { if (!registration) setup(); else check(); });
+    navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+    window.addEventListener("online", () => {
+      lastUpdateCheck = 0;
+      if (!registration) setup();
+      else { check(); checkForUpdate(); }
+    });
     window.addEventListener("offline", check);
     window.addEventListener("pageshow", check);
+    document.addEventListener("visibilitychange", checkForUpdate);
   }
   setup();
 })();
 </script>
-<script src="/app.js?v=20261224-offline"></script>
+<script src="/app.js?v=20261225-app-update"></script>
 </body>
 </html>
