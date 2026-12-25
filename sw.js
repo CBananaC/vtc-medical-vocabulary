@@ -10,7 +10,7 @@ const APP_SHELL = [
   "/ot-l8-fallback.js?v=20261210-vocab-import",
   "/ot-l8-target-conditions.js?v=20261215-ot-hints-audio",
   "/l9-taxonomy-fix.js?v=20261210-vocab-import",
-  "/app.js?v=" + APP_VERSION,
+  "/app.js?v=20261224-offline",
   "/styles.css?v=20261215-spelling-answer-edit"
 ];
 const shellKeys = new Set(APP_SHELL.map(path => new URL(path, self.location.origin).href));
