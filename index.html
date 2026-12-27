@@ -15,7 +15,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-<link rel="stylesheet" href="/styles.css?v=20261225-respiratory-vocab">
+<link rel="stylesheet" href="/styles.css?v=20261227-ui-v102">
 <script src="https://accounts.google.com/gsi/client" async></script>
 </head>
 <body>
@@ -152,7 +152,7 @@
         <div class="settings-group-label">Offline access</div>
         <div class="settings-group">
           <div class="settings-row">
-            <div class="l">Offline vocabulary<div class="desc" id="offlineStatusDesc" role="status">Checking download…</div></div>
+            <div class="l">Offline vocabulary · App v102<div class="desc" id="offlineStatusDesc" role="status">Checking download…</div></div>
             <button type="button" id="offlineDownloadBtn" style="font:inherit;padding:7px 10px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit">Download / retry</button>
           </div>
         </div>
@@ -520,7 +520,7 @@
   const status = document.getElementById("offlineStatusDesc");
   const button = document.getElementById("offlineDownloadBtn");
   let registration, busy = false, checkId = 0, lastUpdateCheck = 0;
-  const version = "20261225-respiratory-vocab";
+  const version = "20261227-ui-v102";
 
   function workerRequest(type, timeout = 3000) {
     const worker = navigator.serviceWorker.controller;
@@ -572,22 +572,41 @@
     reg.addEventListener("updatefound", () => { track(reg.installing); check(); });
   }
 
-  function checkForUpdate() {
-    if (!registration || navigator.onLine === false || document.visibilityState === "hidden") return;
+  // Check the network independently of worker installation. A slow catalogue
+  // download must not hide an available UI update from a resumed tab.
+  const releaseNumber = value => Number(value?.match(/-v(\d+)$/)?.[1] || 0);
+  let probing = false;
+  async function checkForUpdate(force = false) {
+    if (navigator.onLine === false || document.visibilityState === "hidden" || probing) return;
     const now = Date.now();
-    if (now - lastUpdateCheck < 60000) return;
+    if (force !== true && now - lastUpdateCheck < 60000) return;
     lastUpdateCheck = now;
-    registration.update().catch(() => {});
+    probing = true;
+    registration?.update().catch(() => {});
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 10000);
+    try {
+      const res = await fetch("/sw.js?release=" + now, {cache:"no-store", signal:abort.signal});
+      if (!res.ok) return;
+      const remote = (await res.text()).match(/const CACHE_NAME = "ielts-vocab-pwa-v(\d+)-/);
+      if (remote && Number(remote[1]) > releaseNumber(version)) offerUpdate();
+    } catch {} finally { clearTimeout(timer); probing = false; }
   }
 
   async function onControllerChange() {
     check();
     const {version: activeVersion} = await workerRequest("VTC_APP_VERSION");
-    if (!activeVersion || activeVersion === version || document.getElementById("appUpdateButton")) return;
+    // An older worker may still be downloading this page's assets.
+    if (releaseNumber(activeVersion) > releaseNumber(version)) offerUpdate();
+    else if (activeVersion && activeVersion !== version) checkForUpdate(true);
+  }
+
+  function offerUpdate() {
+    if (document.getElementById("appUpdateButton")) return;
     const update = document.createElement("button");
     update.id = "appUpdateButton";
     update.type = "button";
-    update.textContent = "App update ready · Reload";
+    update.textContent = "New version available · Reload";
     update.style.cssText = "position:fixed;top:calc(env(safe-area-inset-top, 0px) + 8px);left:50%;transform:translateX(-50%);z-index:1000;padding:8px 14px;border:1px solid #fff;border-radius:20px;background:#5e32b2;color:#fff;font:inherit;white-space:nowrap";
     update.addEventListener("click", event => window.refreshAppUi(event));
     document.body.append(update);
@@ -625,12 +644,13 @@
       else { check(); checkForUpdate(); }
     });
     window.addEventListener("offline", check);
-    window.addEventListener("pageshow", check);
-    document.addEventListener("visibilitychange", checkForUpdate);
+    window.addEventListener("pageshow", event => { check(); checkForUpdate(event.persisted); });
+    document.addEventListener("visibilitychange", () => checkForUpdate());
+    setInterval(checkForUpdate, 300000);
   }
   setup();
 })();
 </script>
-<script src="/app.js?v=20261225-respiratory-vocab"></script>
+<script src="/app.js?v=20261227-ui-v102"></script>
 </body>
 </html>

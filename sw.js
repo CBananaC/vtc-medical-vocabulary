@@ -1,17 +1,17 @@
 /* Complete, versioned offline catalogue. Never cache authentication or sync traffic. */
-const CACHE_NAME = "ielts-vocab-pwa-v101-20261225-respiratory-vocab";
+const CACHE_NAME = "ielts-vocab-pwa-v102-20261227-ui-v102";
 const RUNTIME_CACHE = "vtc-vocab-runtime-v1";
 const MANIFEST = "/data/vocabulary-manifest.json";
 const READY = "/__vtc_offline_ready__";
-const APP_VERSION = "20261225-respiratory-vocab";
+const APP_VERSION = "20261227-ui-v102";
 const APP_SHELL = [
   "/index.html", MANIFEST, "/manifest.webmanifest", "/icon.png",
   "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png",
   "/ot-l8-fallback.js?v=20261210-vocab-import",
   "/ot-l8-target-conditions.js?v=20261215-ot-hints-audio",
   "/l9-taxonomy-fix.js?v=20261210-vocab-import",
-  "/app.js?v=20261225-respiratory-vocab",
-  "/styles.css?v=20261225-respiratory-vocab"
+  "/app.js?v=20261227-ui-v102",
+  "/styles.css?v=20261227-ui-v102"
 ];
 const shellKeys = new Set(APP_SHELL.map(path => new URL(path, self.location.origin).href));
 
@@ -142,8 +142,8 @@ async function appNavigation(request, url) {
   const cache = await caches.open(CACHE_NAME).catch(() => null);
   const savedPage = await cache?.match("/index.html").catch(() => null);
   const refreshRequestedAt = Number(url.searchParams.get("ui_refresh"));
-  const recentRefresh = refreshRequestedAt > Date.now() - 30000;
-  const timeout = !savedPage || recentRefresh ? 12000 : 1500;
+  const recentRefresh = refreshRequestedAt > Date.now() - 30000 || url.searchParams.get("release") === APP_VERSION;
+  const timeout = !savedPage || recentRefresh ? 12000 : 4500;
   try {
     const response = await network(new Request(request, {cache: "no-store"}), timeout);
     const contentType = response.headers.get("Content-Type") || "";
