@@ -81,24 +81,36 @@ function setWordBookmarked(wordOrKey, value) {
     else delete bookmarkState[key];
     return isWordBookmarked(key);
   }
-  try { window.renderFilterPanel?.(); window.updateHeaderButtons?.(); window.renderWords?.(); } catch {}
+  try {
+    if (currentStatusFilter === "bookmarked") window.renderWords?.();
+    else {
+      document.querySelectorAll(".word-card-bookmark-btn").forEach(button => {
+        if (button.dataset.wordKey === key) paintWordBookmarkButton(button, bookmarked);
+      });
+      window.renderFilterPanel?.();
+      window.updateHeaderButtons?.();
+    }
+  } catch {}
   try { window.renderProgressTab?.(); } catch {}
   return bookmarked;
 }
 
+function wordBookmarkButtonContent(bookmarked) {
+  return `<span aria-hidden="true">${bookmarked ? "★" : "☆"}</span><span>${bookmarked ? "Bookmarked" : "Bookmark"}</span>`;
+}
+
+function paintWordBookmarkButton(button, bookmarked) {
+  button.classList.toggle("is-bookmarked", bookmarked);
+  button.setAttribute("aria-pressed", String(bookmarked));
+  button.innerHTML = wordBookmarkButtonContent(bookmarked);
+}
+
 function bindWordBookmarkButton(button, wordOrKey) {
   if (!button) return;
-  const paint = () => {
-    const bookmarked = isWordBookmarked(wordOrKey);
-    button.classList.toggle("is-bookmarked", bookmarked);
-    button.setAttribute("aria-pressed", bookmarked ? "true" : "false");
-    button.innerHTML = `<span aria-hidden="true">${bookmarked ? "★" : "☆"}</span><span>${bookmarked ? "Bookmarked" : "Bookmark"}</span>`;
-  };
   button.onclick = () => {
-    setWordBookmarked(wordOrKey, !isWordBookmarked(wordOrKey));
-    paint();
+    paintWordBookmarkButton(button, setWordBookmarked(wordOrKey, !isWordBookmarked(wordOrKey)));
   };
-  paint();
+  paintWordBookmarkButton(button, isWordBookmarked(wordOrKey));
 }
 
 window.isWordBookmarked = isWordBookmarked;
@@ -1959,6 +1971,14 @@ function wordTestVisibilityButtonHtml(w) {
   return `<button class="word-card-hide-test-btn${state.hidden ? " is-hidden" : ""}" type="button" data-word-key="${escapeHtml(w.key)}" aria-pressed="${state.hidden}" aria-label="${escapeHtml(state.label)}" title="${escapeHtml(state.label)}">${state.label}</button>`;
 }
 
+function wordCardActionsHtml(w) {
+  const bookmarked = isWordBookmarked(w);
+  return `<div class="word-card-actions">
+    ${wordTestVisibilityButtonHtml(w)}
+    <button class="word-card-bookmark-btn${bookmarked ? " is-bookmarked" : ""}" type="button" data-word-key="${escapeHtml(w.key)}" aria-pressed="${bookmarked}" aria-label="Bookmark ${escapeHtml(w.word)}">${wordBookmarkButtonContent(bookmarked)}</button>
+  </div>`;
+}
+
 function wordCardCompactHtml(w) {
   const r = progress[w.key] || defaultProgress();
   const m = pct(r.matching.correct, r.matching.attempts);
@@ -1970,7 +1990,7 @@ function wordCardCompactHtml(w) {
     <div>
       <div class="w">${escapeHtml(w.word)}</div>
       ${gramChipsHtml(w, 1)}
-      ${wordTestVisibilityButtonHtml(w)}
+      ${wordCardActionsHtml(w)}
     </div>
     <div class="dots">
       <span class="dot m" style="--f:${dotFillCss(m)}%"><i style="display:block;height:100%;width:${dotFillCss(m)}%;background:var(--pink);border-radius:999px"></i></span>
@@ -1995,7 +2015,7 @@ function wordCardListHtml(w, color) {
       ${pron ? (w.vtc ? vtcPronunciationHtml(pron) : `<div class="pron">${escapeHtml(pron)}</div>`) : ""}
       <div class="meta">${gramChipsHtml(w, 2)}</div>
       <div class="def">${escapeHtml(def)}</div>
-      ${wordTestVisibilityButtonHtml(w)}
+      ${wordCardActionsHtml(w)}
     </div>
     <div class="right">
       <button class="speaker-btn" data-key="${escapeHtml(w.key)}" title="Fetch and play pronunciation">🔊</button>
@@ -5519,6 +5539,13 @@ function finalBindWordCardOpenAndSwipe() {
       hideWordFromTests(word || key);
       return;
     }
+    const bookmarkButton = e.target.closest(".word-card-bookmark-btn");
+    if (bookmarkButton) {
+      e.stopPropagation();
+      const key = bookmarkButton.dataset.wordKey;
+      setWordBookmarked(key, !isWordBookmarked(key));
+      return;
+    }
     const interactive = e.target.closest("button, input, textarea, select, a");
     if (interactive) return;
     if (finalOpenCardFromTarget(e.target)) {
@@ -5528,7 +5555,7 @@ function finalBindWordCardOpenAndSwipe() {
   }, true);
 
   body.addEventListener("touchstart", (e) => {
-    if (viewMode !== "grid") return;
+    if (viewMode !== "grid" || e.target.closest("button")) return;
     activeCard = finalCardFromTarget(e.target);
     if (!activeCard || !e.touches[0]) return;
     sx = e.touches[0].clientX;
@@ -6459,10 +6486,23 @@ setTimeout(() => {
     if (exactVtcPaths.length) {
       const out = [];
       const seen = new Set();
+      // The first named part is the word's home within this course and
+      // lecture. Prefer it over an unassigned path from an older import.
+      const lecturePaths = new Map();
       for (const p of [...exactVtcPaths, ...paths]) {
         const k = pathKeyP(p);
         if (seen.has(k)) continue;
         seen.add(k);
+        const session = p.level === "VTC" ? sessionInfoForPath(p) : null;
+        if (session?.type === "lecture") {
+          const lecture = JSON.stringify([normP(courseFilterValue(p)), session.number]);
+          const existing = lecturePaths.get(lecture);
+          if (existing !== undefined) {
+            if (!out[existing].part && p.part) out[existing] = p;
+            continue;
+          }
+          lecturePaths.set(lecture, out.length);
+        }
         out.push(p);
       }
       return out;

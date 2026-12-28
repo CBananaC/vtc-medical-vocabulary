@@ -4258,18 +4258,23 @@ body.filter-panel-open {
 .hidden-test-word-restore:active { transform: scale(.97); background: #EDE5FF; }
 
 
-/* Hide or restore a word from every future practice test from its vocabulary card. */
-.word-card .word-card-hide-test-btn,
-.word-row .word-card-hide-test-btn {
+/* Word list actions wrap within compact cards on narrow screens. */
+.word-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+.word-row .word-card-actions { margin-top: 8px; }
+.word-card-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-height: 26px;
   padding: 0 9px;
-  border: 1px solid #DDD6FE;
+  border-width: 1px;
+  border-style: solid;
   border-radius: 999px;
-  background: #F5F0FF;
-  color: #6D28D9;
   font: inherit;
   font-size: 10px;
   font-weight: 800;
@@ -4277,15 +4282,29 @@ body.filter-panel-open {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.word-card .word-card-hide-test-btn { margin-top: 6px; align-self: flex-start; }
-.word-row .word-card-hide-test-btn { margin-top: 8px; font-size: 11px; }
+.word-row .word-card-actions button { font-size: 11px; }
+.word-card-hide-test-btn {
+  border-color: #DDD6FE;
+  background: #F5F0FF;
+  color: #6D28D9;
+}
 .word-card-hide-test-btn.is-hidden {
   border-color: #FED7AA;
   background: #FFF7ED;
   color: #9A3412;
 }
-.word-card-hide-test-btn:active { transform: scale(.97); }
-.word-card-hide-test-btn:focus-visible { outline: 2px solid #8B5CF6; outline-offset: 2px; }
+.word-card-bookmark-btn {
+  gap: 4px;
+  border-color: #E9D799;
+  background: #FFFBED;
+  color: #805900;
+}
+.word-card-bookmark-btn.is-bookmarked {
+  border-color: #B88912;
+  background: #FFF0B8;
+}
+.word-card-actions button:active { transform: scale(.97); }
+.word-card-actions button:focus-visible { outline: 2px solid #8B5CF6; outline-offset: 2px; }
 .spelling-answer-editor {
   padding: 12px;
   margin: 12px 0;
