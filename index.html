@@ -15,7 +15,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-<link rel="stylesheet" href="/styles.css?v=20261229-practice-v105">
+<link rel="stylesheet" href="/styles.css?v=20261229-hide-v106">
 <script src="https://accounts.google.com/gsi/client" async></script>
 </head>
 <body>
@@ -152,7 +152,7 @@
         <div class="settings-group-label">Offline access</div>
         <div class="settings-group">
           <div class="settings-row">
-            <div class="l">Offline vocabulary · App v105<div class="desc" id="offlineStatusDesc" role="status">Checking download…</div></div>
+            <div class="l">Offline vocabulary · App v106<div class="desc" id="offlineStatusDesc" role="status">Checking download…</div></div>
             <button type="button" id="offlineDownloadBtn" style="font:inherit;padding:7px 10px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit">Download / retry</button>
           </div>
         </div>
@@ -546,7 +546,7 @@
   const status = document.getElementById("offlineStatusDesc");
   const button = document.getElementById("offlineDownloadBtn");
   let registration, busy = false, checkId = 0, lastUpdateCheck = 0;
-  const version = "20261229-practice-v105";
+  const version = "20261229-hide-v106";
 
   function workerRequest(type, timeout = 3000) {
     const worker = navigator.serviceWorker.controller;
@@ -677,6 +677,6 @@
   setup();
 })();
 </script>
-<script src="/app.js?v=20261229-practice-v105"></script>
+<script src="/app.js?v=20261229-hide-v106"></script>
 </body>
 </html>

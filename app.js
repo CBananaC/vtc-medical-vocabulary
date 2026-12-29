@@ -555,7 +555,13 @@ function normalizeHiddenTestWords(value) {
 }
 
 function saveHiddenTestWords() {
-  return safeLocalSet(LS.HIDDEN_TEST_WORDS, JSON.stringify(hiddenTestWords));
+  const serialized = JSON.stringify(hiddenTestWords);
+  try {
+    return safeLocalSet(LS.HIDDEN_TEST_WORDS, serialized)
+      && localStorage.getItem(LS.HIDDEN_TEST_WORDS) === serialized;
+  } catch {
+    return false;
+  }
 }
 
 function hiddenTestScope(path) {
@@ -673,15 +679,53 @@ function restoreWordToTests(wordKey, scopeId) {
 window.restoreWordToTests = restoreWordToTests;
 
 // A mixed test / word list cannot infer which one of several parts to hide.
-function chooseHiddenTestScope(word, candidates, inPractice) {
+function chooseHiddenTestScope(word, candidates, inPractice, anchor) {
   const key = hiddenWordKey(word);
   const scopes = hiddenTestWords[key]?.scopes || {};
   const options = inPractice ? candidates.filter(scope => !Object.prototype.hasOwnProperty.call(scopes, scope.id)) : candidates;
-  if (!options.length) { toast("No available part for this word"); return false; }
+  if (!options.length) {
+    const message = candidates.length ? "Already hidden in the available parts." : "No part is available for this word.";
+    if (anchor) showHideFeedback(anchor, message);
+    else toast(message);
+    return false;
+  }
   const apply = scope => !inPractice && Object.prototype.hasOwnProperty.call(scopes, scope.id)
     ? restoreWordToTests(key, scope.id)
-    : hideWordFromTests(word, scope, inPractice);
+    : hideWordFromTests(word, scope, inPractice, anchor);
   if (options.length === 1) return apply(options[0]);
+  if (anchor) {
+    // Keep the choice in the answer screen on mobile. The feedback stays
+    // open until a specific part is saved or the learner cancels.
+    const picker = document.createElement("div");
+    picker.className = "em-hide-scope-options";
+    picker.setAttribute("role", "group");
+    picker.setAttribute("aria-label", "Choose which part to hide this word in");
+    const label = document.createElement("strong");
+    label.textContent = "Hide this word in";
+    picker.append(label);
+    for (const scope of options) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "em-hide-test-word-btn";
+      button.textContent = scope.label;
+      button.onclick = () => apply(scope);
+      picker.append(button);
+    }
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "em-skip-btn";
+    cancel.textContent = "Cancel";
+    cancel.onclick = () => {
+      picker.remove();
+      anchor.hidden = false;
+      anchor.focus();
+    };
+    picker.append(cancel);
+    anchor.hidden = true;
+    anchor.insertAdjacentElement("afterend", picker);
+    picker.scrollIntoView({ block: "nearest" });
+    return true;
+  }
   document.getElementById("wordTestScopeDialog")?.remove();
   const dialog = document.createElement("dialog");
   dialog.id = "wordTestScopeDialog";
@@ -710,6 +754,17 @@ function chooseHiddenTestScope(word, candidates, inPractice) {
   return true;
 }
 
+function showHideFeedback(anchor, message) {
+  let status = anchor.parentElement?.querySelector(".em-hide-feedback");
+  if (!status) {
+    status = document.createElement("div");
+    status.className = "em-hide-feedback";
+    status.setAttribute("role", "status");
+    anchor.parentElement?.append(status);
+  }
+  status.textContent = message;
+}
+
 function addHideTestWordButtonBelow(skipButton, word) {
   if (!skipButton || !word || skipButton.dataset.hideActionAdded === "1") return;
   skipButton.dataset.hideActionAdded = "1";
@@ -719,9 +774,10 @@ function addHideTestWordButtonBelow(skipButton, word) {
   hideButton.textContent = "Hide this word";
   hideButton.title = "Hide this word only in the selected part";
   hideButton.setAttribute("aria-label", `Hide ${word.word || "this word"} in this part`);
+  const isCurrent = practiceQuestionGuard(word);
   hideButton.onclick = event => {
     event?.preventDefault?.();
-    hideWordFromTests(word, null, true);
+    if (isCurrent()) hideWordFromTests(word, null, true, hideButton);
   };
 
   const parent = skipButton.parentElement;
@@ -3199,15 +3255,20 @@ function stopPracticeAudio() {
   [...inlineAudioPlayers].forEach(releaseInlineAudio);
 }
 
-function hideWordFromTests(wordOrKey, scope = null, inPractice = false) {
+function hideWordFromTests(wordOrKey, scope = null, inPractice = false, anchor = null) {
   const key = hiddenWordKey(wordOrKey);
   if (!key) return false;
-  const word = typeof wordOrKey === "object" ? wordOrKey : words.find(item => item.key === key);
+  const word = words.find(item => item.key === key)
+    || (typeof wordOrKey === "object" ? wordOrKey : null);
   if (!word) return false;
   const g = inPractice ? activePracticeGame() : null;
+  if (inPractice && !practiceQuestionGuard(word, g)()) {
+    if (anchor) showHideFeedback(anchor, "This question is no longer active.");
+    return false;
+  }
   const filter = inPractice ? g?.poolConfig?.filter : wordCardTestFilter();
   const candidates = hiddenTestScopesForWord(word, filter);
-  if (!scope) return chooseHiddenTestScope(word, candidates, inPractice);
+  if (!scope) return chooseHiddenTestScope(word, candidates, inPractice, anchor);
   if (!candidates.some(candidate => candidate.id === scope.id)) return false;
   const previous = hiddenTestWords[key];
   hiddenTestWords[key] = {
@@ -3218,7 +3279,9 @@ function hideWordFromTests(wordOrKey, scope = null, inPractice = false) {
   if (!saveHiddenTestWords()) {
     if (previous) hiddenTestWords[key] = previous;
     else delete hiddenTestWords[key];
-    toast("Could not save this change");
+    const message = "Could not save this hide. Try again.";
+    if (anchor) showHideFeedback(anchor, message);
+    else toast(message);
     return false;
   }
 
@@ -3229,12 +3292,7 @@ function hideWordFromTests(wordOrKey, scope = null, inPractice = false) {
       if (Array.isArray(g.pool)) g.pool = g.pool.filter(item => item?.key !== key);
       if (Array.isArray(g.sourcePoolWordKeys)) g.sourcePoolWordKeys = g.sourcePoolWordKeys.filter(itemKey => itemKey !== key);
     }
-    if (g.queue[g.idx]?.key === key) skipCurrentPracticeWord(key);
-    else if (excluded) {
-      g.queue = g.queue.filter((item, index) => index < g.idx || item?.key !== key);
-      if (g.toMaster instanceof Set) g.toMaster.delete(key);
-      window.renderGameV2?.();
-    }
+    removeCurrentPracticeWord(key, scope.label);
   }
   updateWordTestVisibilityButtons(key);
   if (document.querySelector('[data-page="settings"].active')) renderHiddenTestWordsSettings();
@@ -3253,15 +3311,22 @@ function togglePracticeAudio() {
 }
 window.togglePracticeAudio = togglePracticeAudio;
 
-function skipCurrentPracticeWord(expectedKey) {
+function removeCurrentPracticeWord(expectedKey, hiddenPart = "") {
   const g = activePracticeGame();
   if (!g || g.finalized || !Array.isArray(g.queue)) return;
   const current = g.queue[g.idx];
   if (!current || (expectedKey && current.key !== expectedKey)) return;
 
   const key = current.key;
-  if (!(g.skipped instanceof Set)) g.skipped = new Set(g.skipped || []);
-  g.skipped.add(key);
+  if (hiddenPart) {
+    g.hiddenInSession ||= new Set();
+    g.hiddenInSession.add(key);
+    g.hideNotice = `Hidden in ${hiddenPart}`;
+  } else {
+    if (!(g.skipped instanceof Set)) g.skipped = new Set(g.skipped || []);
+    g.skipped.add(key);
+    g.hideNotice = "";
+  }
   if (g.toMaster instanceof Set) g.toMaster.delete(key);
 
   // Remove this word and any scheduled repeat from the remaining part of this
@@ -3278,6 +3343,9 @@ function skipCurrentPracticeWord(expectedKey) {
   window.closeEasyAnswerOverlay?.();
   if (window.game === g) window.renderGameV2?.();
   else renderGame();
+}
+function skipCurrentPracticeWord(expectedKey) {
+  removeCurrentPracticeWord(expectedKey);
 }
 window.skipCurrentPracticeWord = skipCurrentPracticeWord;
 
@@ -7636,10 +7704,11 @@ setTimeout(() => {
     if (!dots) return;
 
     const skipped = g.skipped.size;
-    const denom = g.studyUntilMastered ? g.initialLength : g.queue.length + skipped;
+    const hidden = g.hiddenInSession?.size || 0;
+    const denom = g.studyUntilMastered ? g.initialLength : g.queue.length + skipped + hidden;
     const numer = g.studyUntilMastered
-      ? new Set([...g.mastered, ...g.skipped]).size
-      : g.idx + skipped;
+      ? new Set([...g.mastered, ...g.skipped, ...(g.hiddenInSession || [])]).size
+      : g.idx + skipped + hidden;
     const pct = denom > 0 ? Math.round((numer / denom) * 100) : 0;
 
     dots.innerHTML = `<div class="game-progress-bar"><div style="width:${pct}%"></div></div>`;
@@ -7674,6 +7743,7 @@ setTimeout(() => {
     } else {
       meta.innerHTML = `<span>${numer} / ${denom}${skipped ? ` · ${skipped} skipped` : ""}</span>`;
     }
+    if (g.hideNotice) meta.insertAdjacentHTML("beforeend", `<span class="em-hide-feedback" role="status">${escapeHtml(g.hideNotice)}</span>`);
   }
 
   function recordAttempt(key, mode, ok, options = {}) {
@@ -8167,6 +8237,7 @@ setTimeout(() => {
   function nextQuestionV2() {
     const g = window.game;
     if (!g || g.finalized) return;
+    g.hideNotice = "";
     g.idx++;
     renderGameV2();
   }
@@ -8339,6 +8410,7 @@ setTimeout(() => {
           <div class="pw-summary-emoji">${emoji}</div>
           <div class="pw-summary-title">${escapeHtml(title)}</div>
           <div class="pw-summary-sub">${firstTryAttempted.length ? `${correctUnique} of ${total} words mastered · first-try ${acc}%` : "No answers submitted"}${g.skipped.size ? ` · ${g.skipped.size} skipped` : ""}</div>
+          ${g.hideNotice ? `<div class="em-hide-feedback" role="status">${escapeHtml(g.hideNotice)}</div>` : ""}
         </div>
         <div class="pw-summary-stats">
           <div class="pw-summary-stat"><div class="v">${acc}%</div><div class="l">First-try</div></div>
@@ -16296,7 +16368,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     }
     const skipBtn = document.getElementById("learningOverlaySkipBtn");
     if (skipBtn && typeof onSkip === "function") {
-      addHideTestWordButtonBelow(skipBtn, word);
+      addHideTestWordButtonBelow(skipBtn, repeatWord);
       skipBtn.onclick = skipWord;
     }
   };
@@ -27604,6 +27676,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       const next = { ...input };
       const compare = !!(input.spellingComparison && input.isWrong && input.word);
       const correct = input.correctAnswer || fullFormFor(input.word);
+      const isCurrent = practiceQuestionGuard(input.word);
 
       if (compare) {
         next.word = { ...input.word, word: correct };
@@ -27611,7 +27684,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       }
 
       const result = await originalOverlay.call(this, next);
-      if (compare) {
+      if (compare && isCurrent() && document.getElementById("easyAnswerOverlay")?.classList.contains("show")) {
         const content = document.getElementById("emContent");
         if (content) {
           content.querySelector(".em-spelling-compare")?.remove();

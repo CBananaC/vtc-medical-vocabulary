@@ -1,17 +1,17 @@
 /* Complete, versioned offline catalogue. Never cache authentication or sync traffic. */
-const CACHE_NAME = "ielts-vocab-pwa-v105-20261229-practice-v105";
+const CACHE_NAME = "ielts-vocab-pwa-v106-20261229-hide-v106";
 const RUNTIME_CACHE = "vtc-vocab-runtime-v1";
 const MANIFEST = "/data/vocabulary-manifest.json";
 const READY = "/__vtc_offline_ready__";
-const APP_VERSION = "20261229-practice-v105";
+const APP_VERSION = "20261229-hide-v106";
 const APP_SHELL = [
   "/index.html", MANIFEST, "/manifest.webmanifest", "/icon.png",
   "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png",
   "/ot-l8-fallback.js?v=20261210-vocab-import",
   "/ot-l8-target-conditions.js?v=20261215-ot-hints-audio",
   "/l9-taxonomy-fix.js?v=20261210-vocab-import",
-  "/app.js?v=20261229-practice-v105",
-  "/styles.css?v=20261229-practice-v105"
+  "/app.js?v=20261229-hide-v106",
+  "/styles.css?v=20261229-hide-v106"
 ];
 const shellKeys = new Set(APP_SHELL.map(path => new URL(path, self.location.origin).href));
 

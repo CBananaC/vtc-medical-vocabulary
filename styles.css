@@ -4210,7 +4210,24 @@ body.filter-panel-open {
   font-weight: 800;
   line-height: 1.25;
   cursor: pointer;
+  touch-action: manipulation;
 }
+.em-hide-test-word-btn[hidden] { display: none; }
+.em-hide-scope-options {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+}
+.em-hide-scope-options .em-hide-test-word-btn {
+  min-height: 44px;
+  text-align: left;
+}
+.em-hide-feedback {
+  color: var(--purple-deep, #6D28D9);
+  font-size: 13px;
+  font-weight: 700;
+}
+.game-progress-meta:has(.em-hide-feedback) { flex-wrap: wrap; }
 .em-hide-test-word-btn:active { transform: scale(.98); background: #EDE5FF; }
 .em-correct-actions .em-skip-action-stack .em-action-btn {
   width: 100%;
