@@ -349,7 +349,7 @@ async function loadBundledVocabularyLists() {
 
   function beginImmediateSpellingRepeats(word, count) {
     const g = window.game;
-    if (!g || g.mode !== "spelling" || !word?.key) return;
+    if (!g || g.mode !== "spelling" || !word?.key || !practiceQuestionGuard(word, g)()) return;
     const repeats = Math.max(1, Math.min(5, Number(count) || 1));
     const current = (Array.isArray(g.pool) ? g.pool : []).find(w => w.key === word.key) || word;
     g.spellingRepeatCooldownToken = Number(g.spellingRepeatCooldownToken || 0) + 1;
@@ -3189,6 +3189,12 @@ function activePracticeGame() {
   return window.game || game;
 }
 
+function practiceQuestionGuard(word, g = activePracticeGame()) {
+  const index = g?.idx;
+  return () => !!g && activePracticeGame() === g && !g.finalized
+    && g.idx === index && g.queue?.[index]?.key === word?.key;
+}
+
 function stopPracticeAudio() {
   [...inlineAudioPlayers].forEach(releaseInlineAudio);
 }
@@ -3223,7 +3229,7 @@ function hideWordFromTests(wordOrKey, scope = null, inPractice = false) {
       if (Array.isArray(g.pool)) g.pool = g.pool.filter(item => item?.key !== key);
       if (Array.isArray(g.sourcePoolWordKeys)) g.sourcePoolWordKeys = g.sourcePoolWordKeys.filter(itemKey => itemKey !== key);
     }
-    if (g.queue[g.idx]?.key === key) skipCurrentPracticeWord();
+    if (g.queue[g.idx]?.key === key) skipCurrentPracticeWord(key);
     else if (excluded) {
       g.queue = g.queue.filter((item, index) => index < g.idx || item?.key !== key);
       if (g.toMaster instanceof Set) g.toMaster.delete(key);
@@ -3247,11 +3253,11 @@ function togglePracticeAudio() {
 }
 window.togglePracticeAudio = togglePracticeAudio;
 
-function skipCurrentPracticeWord() {
+function skipCurrentPracticeWord(expectedKey) {
   const g = activePracticeGame();
-  if (!g || !Array.isArray(g.queue)) return;
+  if (!g || g.finalized || !Array.isArray(g.queue)) return;
   const current = g.queue[g.idx];
-  if (!current) return;
+  if (!current || (expectedKey && current.key !== expectedKey)) return;
 
   const key = current.key;
   if (!(g.skipped instanceof Set)) g.skipped = new Set(g.skipped || []);
@@ -3262,14 +3268,16 @@ function skipCurrentPracticeWord() {
   // section, without changing permanent progress records.
   g.queue = g.queue.filter((item, index) => index < g.idx || item.key !== key);
   g.currentSpellQuestionIndex = null;
+  g.currentSpellOccurrenceHadWrong = false;
   g.pendingSpellingRepeats = 0;
   g.spellingRepeatWordKey = null;
+  g.spellingRepeatCooldownUntil = 0;
+  window.persistActiveSession?.();
   stopPracticeAudio();
 
-  if (typeof window.closeEasyAnswerOverlay === "function") window.closeEasyAnswerOverlay();
-  if (typeof window.renderGameV2 === "function") window.renderGameV2();
-  else if (typeof window.nextQuestionV2 === "function") window.nextQuestionV2();
-  else if (typeof nextQuestion === "function") nextQuestion();
+  window.closeEasyAnswerOverlay?.();
+  if (window.game === g) window.renderGameV2?.();
+  else renderGame();
 }
 window.skipCurrentPracticeWord = skipCurrentPracticeWord;
 
@@ -3527,12 +3535,14 @@ function practiceDefinitionForWord(w) {
    ============================================================ */
 
 function practicePlayPronunciationAndThen(key, sourceBtn, done) {
+  const practice = activePracticeGame();
+  const isCurrent = practiceQuestionGuard(practice?.queue?.[practice.idx], practice);
   let finished = false;
 
   function finish() {
     if (finished) return;
     finished = true;
-    if (typeof done === "function") done();
+    if ((!practice || isCurrent()) && typeof done === "function") done();
   }
 
   // Auto-play follows the practice mute pill. Explicit Play sound buttons call
@@ -3563,6 +3573,7 @@ function practicePlayPronunciationAndThen(key, sourceBtn, done) {
     if (audioUrl) {
       (async () => {
         const playableUrl = await practicePronunciationUrlForTest(w, audioUrl);
+        if (practice && !isCurrent()) return;
         const audio = createInlineAudio(playableUrl, w);
         currentAudio = audio;
         window.currentAudio = audio;
@@ -4350,9 +4361,12 @@ function practiceCurrentWord() {
    - Export Backup and Drive sync use the same readable layout.
    - No words, dictCache, easyDictCache, practiceLastCfg, or progress block.
    ============================================================ */
-function arrFromLookup(obj) {
+function arrFromLookup(obj, keepOrder = false) {
   if (!obj) return [];
-  if (Array.isArray(obj)) return [...new Set(obj.map(normalizeKey).filter(Boolean))].sort();
+  if (Array.isArray(obj)) {
+    const keys = [...new Set(obj.map(normalizeKey).filter(Boolean))];
+    return keepOrder ? keys : keys.sort();
+  }
   return Object.keys(obj).filter(k => obj[k]).map(normalizeKey).filter(Boolean).sort();
 }
 function lookupFromArray(arr) {
@@ -4383,19 +4397,37 @@ function compactProgressForStorage(src) {
   }
   return out;
 }
+function practiceTestedWordKeys(s) {
+  if (Array.isArray(s.testedWordKeys)) return [...new Set(s.testedWordKeys)];
+  if (Array.isArray(s.correctKeys) || Array.isArray(s.wrongKeys)) {
+    return [...new Set([...arrFromLookup(s.correctKeys), ...arrFromLookup(s.wrongKeys)])];
+  }
+  const loaded = arrFromLookup(s.loadedWordKeys || []);
+  return s.completed === true && (s.totalAnswered == null || Number(s.totalAnswered) >= loaded.length)
+    ? loaded : [];
+}
+
+function practiceSessionScore(s) {
+  const testedKeys = practiceTestedWordKeys(s);
+  const answered = Array.isArray(s.testedWordKeys) || testedKeys.length > 0
+    ? testedKeys.length
+    : Number(s.totalAnswered ?? s.total ?? s.sessionLength ?? 0);
+  const tested = new Set(testedKeys);
+  const correct = Array.isArray(s.correctKeys) && testedKeys.length
+    ? new Set(s.correctKeys.filter(key => tested.has(key))).size
+    : Math.min(answered, Number(s.correctAnswered || s.correct || 0));
+  return { correct, answered };
+}
+
 function normalizeBackupSession(s) {
   if (!s || typeof s !== "object") return null;
   const masteredWords = arrFromLookup(s.masteredWords || s.mastered || []);
   const learningWords = arrFromLookup(s.learningWords || s.wrongKeys || s.reviewWords || []);
   const wrongKeys = arrFromLookup(s.wrongKeys || []);
   const correctKeys = arrFromLookup(s.correctKeys || []);
-  const loadedWordKeys = arrFromLookup(s.loadedWordKeys || s.wordKeys || s.poolKeys || []);
+  const loadedWordKeys = arrFromLookup(s.loadedWordKeys || s.wordKeys || s.poolKeys || [], true);
   const poolWordKeys = arrFromLookup(s.poolWordKeys || s.fullPoolWordKeys || []);
-  const testedWordKeys = arrFromLookup(s.testedWordKeys || (
-    Array.isArray(s.correctKeys) && Array.isArray(s.wrongKeys)
-      ? [...s.correctKeys, ...s.wrongKeys]
-      : loadedWordKeys
-  ));
+  const testedWordKeys = practiceTestedWordKeys(s);
   const id = String(s.id || s.sessionId || s.startedAt || ("s_" + Date.now() + "_" + Math.random().toString(36).slice(2))).trim();
   return {
     id,
@@ -4410,6 +4442,7 @@ function normalizeBackupSession(s) {
     correctKeys,
     loadedWordKeys,
     testedWordKeys,
+    skippedWordKeys: arrFromLookup(s.skippedWordKeys || []),
     poolWordKeys,
     poolDescription: s.poolDescription || "",
     poolConfig: s.poolConfig || null,
@@ -6399,21 +6432,23 @@ setTimeout(() => {
 
   // ---------- Persistence ----------
   function normalizeLocalPracticeHistory(arr) {
-    return Array.isArray(arr) ? arr.slice() : [];
+    if (!Array.isArray(arr)) return [];
+    return arr.flatMap(row => {
+      const id = row?.id || row?.sessionId || row?.startedAt;
+      return id ? [row.id ? row : { ...row, id }] : [];
+    });
   }
 
   function loadHistory() {
     try {
       const raw = JSON.parse(localStorage.getItem(LS.PRACTICE_HISTORY) || "[]") || [];
-      const cleaned = normalizeLocalPracticeHistory(raw);
-      if (JSON.stringify(raw) !== JSON.stringify(cleaned)) saveHistory(cleaned);
-      return cleaned;
+      return normalizeLocalPracticeHistory(raw);
     }
     catch { return []; }
   }
+  window.loadPracticeHistory = loadHistory;
   function saveHistory(arr) {
-    try { localStorage.setItem(LS.PRACTICE_HISTORY, JSON.stringify(normalizeLocalPracticeHistory(arr))); }
-    catch {}
+    return safeLocalSet(LS.PRACTICE_HISTORY, JSON.stringify(normalizeLocalPracticeHistory(arr)));
   }
   function loadLastCfg() {
     try { return JSON.parse(localStorage.getItem(LS.PRACTICE_LAST_CFG) || "null"); }
@@ -6797,7 +6832,7 @@ setTimeout(() => {
       if (!hasHistory) wizard.step = 1;
     }
     if (wizard.step === 0 && typeof window.renderPracticeHistoryPage === "function") {
-      window.renderPracticeHistoryPage(root);
+      window.renderPracticeHistoryPage(root, !!root.querySelector(".ph-page"));
       return;
     }
     if (wizard.step === 0) renderLayer0(root);
@@ -7430,7 +7465,7 @@ setTimeout(() => {
     let initialWords = null;
     if (exactRepeatWords.length) {
       if (length <= exactRepeatWords.length) {
-        initialWords = sample(exactRepeatWords, length);
+        initialWords = exactRepeatWords.slice(0, length);
       } else {
         const baseKeys = new Set(exactRepeatWords.map(w => w.key));
         const extra = sample(pool.filter(w => !baseKeys.has(w.key)), length - exactRepeatWords.length);
@@ -7438,9 +7473,10 @@ setTimeout(() => {
       }
     }
 
+    const repeatKeys = new Set(exactRepeatWords.map(word => word.key));
     window.startPracticeSession({
       mode: cfg.mode,
-      pool: pool.length ? pool : exactRepeatWords,
+      pool: [...exactRepeatWords, ...pool.filter(word => !repeatKeys.has(word.key))],
       length,
       studyUntilMastered: cfg.studyUntilMastered,
       spellTillRemember: !!cfg.spellTillRemember,
@@ -7503,6 +7539,7 @@ setTimeout(() => {
       spellTillRemember: !!spellTillRemember,
       repeatWrongSpelling: effectiveRepeatWrongSpelling,
       initialLength: actualLength,
+      loadedWordKeys: initial.map(word => word.key),
       toMaster: new Set(initial.map(w => w.key)),    // unique keys not yet correct
       mastered: new Set(),                            // unique keys answered correctly at least once
       totalAnswered: 0,
@@ -7519,7 +7556,7 @@ setTimeout(() => {
       audioMuted: muteAudio === true,
       skipped: new Set(),
       startedAt: new Date().toISOString(),
-      sessionId: "s_" + Date.now()
+      sessionId: "s_" + (window.crypto?.randomUUID?.() || Date.now() + "_" + Math.random().toString(36).slice(2))
     };
 
     saveLastLoadedPool({
@@ -7541,7 +7578,7 @@ setTimeout(() => {
 
   function renderGameV2() {
     const g = window.game;
-    if (!g) return;
+    if (!g || g.finalized) return;
     renderGameTopbar();
 
     // End condition
@@ -7562,6 +7599,16 @@ setTimeout(() => {
     }
 
     const w = g.queue[g.idx];
+    if (!w) {
+      finishSessionAndSummary(false);
+      return;
+    }
+    const skip = $("gameSkipBtn");
+    if (skip) {
+      const isCurrent = practiceQuestionGuard(w, g);
+      skip.style.display = "";
+      skip.onclick = () => { if (isCurrent()) skipCurrentPracticeWord(w.key); };
+    }
     // Do not spend network/CPU on pronunciation for muted or visual-only
     // questions. Explicit speaker taps still fetch audio on demand.
     if (!g.audioMuted && g.mode !== "whoami") primePracticeAudio(w);
@@ -7588,8 +7635,11 @@ setTimeout(() => {
     const dots = $("progressDots");
     if (!dots) return;
 
-    const denom = g.studyUntilMastered ? g.initialLength : g.queue.length;
-    const numer = g.studyUntilMastered ? g.mastered.size : g.idx;
+    const skipped = g.skipped.size;
+    const denom = g.studyUntilMastered ? g.initialLength : g.queue.length + skipped;
+    const numer = g.studyUntilMastered
+      ? new Set([...g.mastered, ...g.skipped]).size
+      : g.idx + skipped;
     const pct = denom > 0 ? Math.round((numer / denom) * 100) : 0;
 
     dots.innerHTML = `<div class="game-progress-bar"><div style="width:${pct}%"></div></div>`;
@@ -7620,9 +7670,9 @@ setTimeout(() => {
       if (topbar && topbar.parentNode) topbar.parentNode.insertBefore(meta, topbar.nextSibling);
     }
     if (g.studyUntilMastered) {
-      meta.innerHTML = `<span>${g.mastered.size} / ${g.initialLength} mastered</span><span class="recycle">🔁 ${g.toMaster.size} to master</span>`;
+      meta.innerHTML = `<span>${g.mastered.size} / ${g.initialLength} mastered${skipped ? ` · ${skipped} skipped` : ""}</span><span class="recycle">🔁 ${g.toMaster.size} to master</span>`;
     } else {
-      meta.innerHTML = `<span>${g.idx} / ${g.queue.length}</span>`;
+      meta.innerHTML = `<span>${numer} / ${denom}${skipped ? ` · ${skipped} skipped` : ""}</span>`;
     }
   }
 
@@ -7751,7 +7801,7 @@ setTimeout(() => {
 
   function handleAnswer(w, ok) {
     const g = window.game;
-    if (!g) return;
+    if (!practiceQuestionGuard(w, g)()) return;
 
     g.totalAnswered++;
 
@@ -7800,6 +7850,7 @@ setTimeout(() => {
     recordAttempt(w.key, g.mode, ok, {
       allowKnownPromotion: !(ok && immediateSpellingRepeat)
     });
+    window.persistActiveSession?.();
   }
 
   window.scheduleSpellTillRememberReview = scheduleSpellTillRememberReview;
@@ -7966,7 +8017,7 @@ setTimeout(() => {
 
   function answerWhoAmIV2(w) {
     const input = $("whoamiInput");
-    if (!input) return;
+    if (!input || input.disabled || !practiceQuestionGuard(w)()) return;
     const answer = input.value;
     const ok = typeof spellingAnswerMatches === "function"
       ? spellingAnswerMatches(w, answer)
@@ -8021,6 +8072,8 @@ setTimeout(() => {
 
   // ---------- Spelling ----------
   async function renderSpellV2(w) {
+    const isCurrent = practiceQuestionGuard(w);
+    if (!isCurrent()) return;
     $("gameBody").innerHTML = `
       <div class="game-prompt-label">${spellPromptLabelHtml(w, null)}</div>
       <div class="game-prompt small">Loading example sentence…</div>
@@ -8036,6 +8089,7 @@ setTimeout(() => {
       }
     }
 
+    if (!isCurrent()) return;
     const q = buildSpellingQuestionFromEntry(w, entry);
     const hint = spellingHintForWord(w);
 
@@ -8066,7 +8120,7 @@ setTimeout(() => {
 
   function answerSpellV2(w) {
     const inp = $("spellInput");
-    if (!inp) return;
+    if (!inp || inp.disabled || !practiceQuestionGuard(w)()) return;
     const ans = inp.value;
     const ok = spellingAnswerMatches(w, ans);
 
@@ -8112,7 +8166,7 @@ setTimeout(() => {
 
   function nextQuestionV2() {
     const g = window.game;
-    if (!g) return;
+    if (!g || g.finalized) return;
     g.idx++;
     renderGameV2();
   }
@@ -8147,8 +8201,9 @@ setTimeout(() => {
       poolConfig: g.poolConfig || null,
       poolSize: sourcePoolWordKeys.length || g.pool.length,
       sessionLength: g.sessionLength,
-      loadedWordKeys: Object.keys(g.perWord || {}),
+      loadedWordKeys: g.loadedWordKeys,
       testedWordKeys: Object.keys(g.perWord || {}).filter(k => Number(g.perWord[k]?.attempts || 0) > 0),
+      skippedWordKeys: [...g.skipped],
       poolWordKeys: sourcePoolWordKeys,
       studyUntilMastered: g.studyUntilMastered,
       spellTillRemember: g.spellTillRemember,
@@ -8163,9 +8218,8 @@ setTimeout(() => {
       masteredWords: g.mode === "whoami"
         ? [...g.mastered]
         : [...g.mastered].filter(k => known && known[k]),
-      learningWords: Object.keys(g.perWord || {}).filter(k => g.mode === "whoami"
-        ? !progress[k]?._whoamiKnown
-        : !(known && known[k])),
+      learningWords: Object.keys(g.perWord || {}).filter(k => g.perWord[k].attempts > 0
+        && (g.mode === "whoami" ? !progress[k]?._whoamiKnown : !known?.[k])),
       wrongKeys,
       completed: !!completed
     };
@@ -8174,19 +8228,29 @@ setTimeout(() => {
   // Upsert a session into history by id (replaces a partial autosave with the
   // final record, or adds a new one), then persist.
   function upsertSessionIntoHistory(rec) {
-    if (!rec || !rec.id) return;
+    if (!rec?.id) return false;
     const hist = loadHistory();
-    const idx = hist.findIndex(s => s && s.id === rec.id);
+    const idx = hist.findIndex(s => s.id === rec.id);
     if (idx >= 0) hist[idx] = rec; else hist.push(rec);
-    saveHistory(hist);
+    hist.sort((a, b) => String(a.startedAt || a.endedAt || "").localeCompare(String(b.startedAt || b.endedAt || "")));
+    return saveHistory(hist);
   }
 
   const ACTIVE_SESSION_KEY = "ielts_vocab_active_session_v1";
+  function hasPracticeActivity(session) {
+    return Number(session?.totalAnswered) > 0 || session?.skipped?.size > 0 || session?.skippedWordKeys?.length > 0;
+  }
+  function clearActiveSession(id) {
+    try {
+      const snapshot = JSON.parse(localStorage.getItem(ACTIVE_SESSION_KEY) || "null");
+      if (snapshot?.id === id) localStorage.removeItem(ACTIVE_SESSION_KEY);
+    } catch {}
+  }
   // Snapshot the in-progress session so an iOS reload mid-session can't lose it.
   window.persistActiveSession = function() {
     try {
       const g = window.game;
-      if (!g || g.finalized || !(g.totalAnswered > 0)) return;
+      if (!g || g.finalized || !hasPracticeActivity(g)) return;
       localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(buildSessionRecord(g, false)));
     } catch (e) {}
   };
@@ -8197,11 +8261,8 @@ setTimeout(() => {
       const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
       if (!raw) return;
       const rec = JSON.parse(raw);
-      localStorage.removeItem(ACTIVE_SESSION_KEY);
-      if (rec && rec.id && rec.totalAnswered > 0) {
-        const hist = loadHistory();
-        if (!hist.some(s => s && s.id === rec.id)) { hist.push(rec); saveHistory(hist); }
-      }
+      if (!rec?.id || !hasPracticeActivity(rec)) return;
+      if (loadHistory().some(s => s.id === rec.id) || upsertSessionIntoHistory(rec)) clearActiveSession(rec.id);
     } catch (e) {}
   };
 
@@ -8209,14 +8270,14 @@ setTimeout(() => {
     const g = window.game;
     if (!g || g.finalized) return;
     g.finalized = true;
+    window.closeEasyAnswerOverlay?.();
+    const skip = $("gameSkipBtn");
+    if (skip) skip.style.display = "none";
     releasePracticeResources();
 
-    // This session is finalized — clear the in-progress snapshot.
-    try { localStorage.removeItem(ACTIVE_SESSION_KEY); } catch (e) {}
-
-    // Persist history if any question was answered
-    if (g.totalAnswered > 0) {
-      upsertSessionIntoHistory(buildSessionRecord(g, completed));
+    if (hasPracticeActivity(g)) {
+      if (upsertSessionIntoHistory(buildSessionRecord(g, completed))) clearActiveSession(g.sessionId);
+      else toast("Could not save Practice History");
     }
 
     renderSummaryV2(completed);
@@ -8277,7 +8338,7 @@ setTimeout(() => {
         <div class="pw-summary-hero">
           <div class="pw-summary-emoji">${emoji}</div>
           <div class="pw-summary-title">${escapeHtml(title)}</div>
-          <div class="pw-summary-sub">${correctUnique} of ${total} words mastered · first-try ${acc}%</div>
+          <div class="pw-summary-sub">${firstTryAttempted.length ? `${correctUnique} of ${total} words mastered · first-try ${acc}%` : "No answers submitted"}${g.skipped.size ? ` · ${g.skipped.size} skipped` : ""}</div>
         </div>
         <div class="pw-summary-stats">
           <div class="pw-summary-stat"><div class="v">${acc}%</div><div class="l">First-try</div></div>
@@ -8361,7 +8422,7 @@ setTimeout(() => {
     const g = window.game;
     const isSummaryScreen = !!document.querySelector(".pw-summary-wrap");
 
-    if (g && g.totalAnswered > 0 && !isSummaryScreen) {
+    if (g && !g.finalized && hasPracticeActivity(g) && !isSummaryScreen) {
       finishSessionAndSummary(false);
       // Don't actually close yet — let user see summary. They'll tap Done.
       return;
@@ -8371,6 +8432,7 @@ setTimeout(() => {
     if (meta) meta.remove();
 
     $("gameOverlay").classList.remove("show");
+    window.closeEasyAnswerOverlay?.();
     releasePracticeResources();
     window.game = null;
     game = null;
@@ -8517,13 +8579,6 @@ setTimeout(() => {
       .map(field => [...(filter[field] || [])].map(normP).sort())]);
   }
 
-  function actualTestedKeys(s) {
-    if (Array.isArray(s.testedWordKeys)) return s.testedWordKeys;
-    if (Array.isArray(s.correctKeys) || Array.isArray(s.wrongKeys)) return [...(s.correctKeys || []), ...(s.wrongKeys || [])];
-    // A loaded word is not necessarily answered, especially in abandoned sessions.
-    return s.completed === true ? arrFromLookup(s.loadedWordKeys || []) : [];
-  }
-
   function remainingPoolKeysForSession(s, history = null, cache = null) {
     if (!s) return [];
     const filter = remainingTaxonomyFilter(s);
@@ -8534,10 +8589,10 @@ setTimeout(() => {
       for (const past of history || loadHistory()) {
         const pastFilter = remainingTaxonomyFilter(past);
         if (pastFilter && remainingScopeKey(pastFilter, past.mode) === scopeKey) {
-          for (const key of actualTestedKeys(past)) tested.add(String(key));
+          for (const key of practiceTestedWordKeys(past)) tested.add(String(key));
         }
       }
-      for (const key of actualTestedKeys(s)) tested.add(String(key));
+      for (const key of practiceTestedWordKeys(s)) tested.add(String(key));
       const remaining = practicePoolForMode(resolvePool(filter), s.mode)
         .filter(word => !tested.has(word.key)).map(word => word.key);
       cache?.set(scopeKey, remaining);
@@ -8545,9 +8600,10 @@ setTimeout(() => {
     }
     // Unscoped custom/review sessions have no exact part to rebuild. Respect
     // their saved pool, but don't discard it just because one word vanished.
-    const tested = new Set(actualTestedKeys(s).map(String));
+    const tested = new Set(practiceTestedWordKeys(s).map(String));
     const available = new Map(words.map(word => [word.key, word]));
-    return [...new Set(arrFromLookup(s.poolWordKeys || []))]
+    const savedPool = arrFromLookup(s.poolWordKeys || []);
+    return [...new Set(savedPool.length ? savedPool : arrFromLookup(s.loadedWordKeys || []))]
       .filter(key => available.has(key) && !tested.has(key) && !isWordHiddenFromTests(available.get(key)));
   }
   window.practiceRemainingPoolKeysForSession = remainingPoolKeysForSession;
@@ -8576,10 +8632,12 @@ setTimeout(() => {
     return loadLastCfg() || previousPracticeConfigFromHistory();
   }
 
-  function isLatestExactSession(s) {
+  function historyReplayKeys(s) {
+    if (Array.isArray(s?.loadedWordKeys) && s.loadedWordKeys.length) return s.loadedWordKeys;
     const last = loadLastLoadedPool();
-    return !!(s && last && last.sessionId === s.id && Array.isArray(last.wordKeys) && last.wordKeys.length);
+    return s && last?.sessionId === s.id && Array.isArray(last?.wordKeys) ? last.wordKeys : [];
   }
+  window.practiceHistoryReplayKeys = historyReplayKeys;
 
   function sessionOptionLine(s) {
     const cfg = sessionPoolConfig(s);
@@ -8601,11 +8659,12 @@ setTimeout(() => {
     const sessionsShown = showAll ? hist : hist.slice(0, historyPageCount * HISTORY_PAGE_SIZE);
     const sessionItems = sessionsShown.map(s => {
       const m = modeMetaFor(s.mode);
-      const acc = s.sessionLength > 0 ? Math.round((s.correctAnswered / s.sessionLength) * 100) : 0;
+      const score = practiceSessionScore(s);
+      const acc = score.answered ? Math.round((score.correct / score.answered) * 100) : 0;
       const safeId = String(s.id || "").replace(/'/g, "\\'");
       const status = s.completed === false ? " · ended early" : "";
       const wrongCount = (s.wrongKeys || []).length;
-      const exact = isLatestExactSession(s);
+      const exact = historyReplayKeys(s).length > 0;
       const repeatBtn = exact
         ? `<button class="hv-session-btn repeat-exact" onclick="event.stopPropagation();practiceRepeatExactSession('${escapeHtml(safeId)}')">Repeat exact set</button>`
         : `<button class="hv-session-btn repeat-setup" onclick="event.stopPropagation();practiceRepeatSetupFromSession('${escapeHtml(safeId)}')">Repeat setup</button>`;
@@ -8616,7 +8675,7 @@ setTimeout(() => {
         <div class="hv-session" onclick="practiceOpenSessionDetail('${escapeHtml(safeId)}')">
           <div class="hv-session-head">
             <div class="hv-session-title">${m.ico} ${escapeHtml(m.name)}</div>
-            <div class="hv-session-score">${s.correctAnswered}/${s.sessionLength} · ${acc}%</div>
+            <div class="hv-session-score">${score.answered ? `${score.correct}/${score.answered} · ${acc}%` : "No answers"}</div>
           </div>
           <div class="hv-session-meta">${escapeHtml(sessionOptionLine(s))}${exact ? " · exact words saved" : ""}${status}</div>
           <div class="hv-session-foot"><span>${recencyLabel(s.endedAt || s.startedAt)}</span></div>
@@ -8714,6 +8773,8 @@ setTimeout(() => {
 
     const m = modeMetaFor(s.mode);
     const wrongKeys = s.wrongKeys || [];
+    const skipped = new Set(s.skippedWordKeys || []);
+    const score = practiceSessionScore(s);
     const correctKeys = Array.isArray(s.correctKeys)
       ? s.correctKeys
       : [];
@@ -8727,6 +8788,7 @@ setTimeout(() => {
     const rows = [
       ...wrongSorted.map(k => ({ key: k, right: false })),
       ...correctSorted.map(k => ({ key: k, right: true })),
+      ...[...skipped].filter(k => !wrongSet.has(k) && !correctKeys.includes(k)).map(k => ({ key: k, right: null })),
     ];
     const wordList = rows.length
       ? `<div class="ip-acc-section status-known open bare">
@@ -8734,7 +8796,8 @@ setTimeout(() => {
              <div class="ip-word-list">${rows.map(row => `
                <div class="ip-word">
                  <span class="ip-word-text">${escapeHtml(sessionWordDisplay(row.key))}</span>
-                 <span class="ip-word-chip ${row.right ? "ip-chip-right" : "ip-chip-wrong"}">${row.right ? "✓" : "✗"}</span>
+                 ${row.right === null ? "" : `<span class="ip-word-chip ${row.right ? "ip-chip-right" : "ip-chip-wrong"}">${row.right ? "✓" : "✗"}</span>`}
+                 ${skipped.has(row.key) ? '<span class="ip-word-chip">Skipped</span>' : ""}
                </div>`).join("")}
              </div>
            </div>
@@ -8742,7 +8805,7 @@ setTimeout(() => {
       : `<div class="pg-empty">No exact word list was stored for this older session.</div>`;
 
     const safeId = String(id).replace(/'/g, "\\'");
-    const repeatBtn = isLatestExactSession(s)
+    const repeatBtn = historyReplayKeys(s).length
       ? `<button class="ip-action-btn primary" onclick="practiceRepeatExactSession('${escapeHtml(safeId)}')">Repeat exact set</button>`
       : `<button class="ip-action-btn primary" onclick="practiceRepeatSetupFromSession('${escapeHtml(safeId)}')">Repeat setup</button>`;
     const retryBtn = wrongKeys.length
@@ -8756,7 +8819,7 @@ setTimeout(() => {
         <div class="ip-hero">
           <div class="ip-hero-main">
             <div class="ip-hero-title">${m.ico} ${escapeHtml(m.name)}</div>
-            <div class="ip-hero-count">${s.correctAnswered || 0} / ${s.sessionLength || s.totalAnswered || rows.length || 0}</div>
+            <div class="ip-hero-count">${score.answered ? `${score.correct} / ${score.answered}` : "No answers"}</div>
           </div>
           <div class="ip-hero-sub">${escapeHtml(displayPracticeDescription(s))}</div>
           <div class="ip-hero-sub strong">${escapeHtml(recencyLabel(s.endedAt || s.startedAt))}${s.completed === false ? " · ended early" : ""}</div>
@@ -8837,12 +8900,7 @@ setTimeout(() => {
       poolOverrideKeys: null
     };
 
-    if (exact) {
-      const last = loadLastLoadedPool();
-      if (last && last.sessionId === s.id && Array.isArray(last.wordKeys) && last.wordKeys.length) {
-        wizard.repeatPoolKeys = [...last.wordKeys];
-      }
-    }
+    if (exact) wizard.repeatPoolKeys = [...new Set(historyReplayKeys(s))];
   }
 
   window.practiceRepeatSetupFromSession = function(id) {
@@ -8860,7 +8918,7 @@ setTimeout(() => {
     const hist = loadHistory();
     const s = hist.find(x => x.id === id);
     if (!s) { toast("Session not found"); return; }
-    if (!isLatestExactSession(s)) {
+    if (!historyReplayKeys(s).length) {
       practiceRepeatSetupFromSession(id);
       return;
     }
@@ -10385,7 +10443,9 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     const original = window.startPracticeSession;
     if (typeof original !== "function" || original.__autoFetchWrapped) return false;
 
+    let launchToken = 0;
     const wrapped = async function(opts) {
+      const token = ++launchToken;
       opts = opts || {};
       const scopeFilter = opts.poolConfig?.filter;
       const pool = Array.isArray(opts.pool) ? opts.pool.filter(word => !isWordHiddenFromTests(word, scopeFilter)) : [];
@@ -10406,8 +10466,9 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
           await fetchWordsWithLimit(needed, { showProgress: true });
         }
       } finally {
-        hidePracticePrefetchOverlay();
+        if (token === launchToken) hidePracticePrefetchOverlay();
       }
+      if (token !== launchToken) return;
 
       // Start the session using the prepared session words.
       const nextOpts = {
@@ -12440,6 +12501,8 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   async function renderEasyMCV2(w) {
     const g = window.game;
     if (!g || !w) return;
+    const isCurrent = practiceQuestionGuard(w, g);
+    if (!isCurrent()) return;
 
     const isW2M = g.mode === "wordToMeaning";
     let others = sample((g.pool || []).filter(x => x.key !== w.key), 3);
@@ -12451,6 +12514,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
 
     const options = sample([w, ...others], 4);
     const entries = await ensureEasyEntries([w, ...options]);
+    if (!isCurrent()) return;
     const targetDef = firstEasyDefinition(entries.get(w.key));
 
     const promptLabel = isW2M ? "Choose the meaning" : "Choose the word";
@@ -12496,6 +12560,8 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   async function renderEasySpellV2(w) {
     const body = document.getElementById("gameBody");
     if (!body || !w) return;
+    const isCurrent = practiceQuestionGuard(w);
+    if (!isCurrent()) return;
 
     body.innerHTML = `
       <div class="game-prompt-label">${spellPromptLabelHtml(w, null)}</div>
@@ -12508,6 +12574,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     } catch (err) {
       console.warn("Easy spelling entry fetch failed:", err);
     }
+    if (!isCurrent()) return;
 
     const first = firstEasyDefinition(entry);
     const fallbackHint = fallbackDefinitionForWord(w);
@@ -12572,9 +12639,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       const originalMC = window.renderMCV2;
       window.renderMCV2 = function(w) {
         if (!isEasyOn()) return originalMC.apply(this, arguments);
-        renderEasyMCV2(w).catch(err => {
+        const isCurrent = practiceQuestionGuard(w);
+        return renderEasyMCV2(w).catch(err => {
           console.warn("Easy translated MC render failed:", err);
-          originalMC.apply(this, arguments);
+          if (isCurrent()) return originalMC.apply(this, arguments);
         });
       };
       window.renderMCV2.__easyTranslateWrapped = true;
@@ -12584,9 +12652,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       const originalSpell = window.renderSpellV2;
       window.renderSpellV2 = function(w) {
         if (!isEasyOn()) return originalSpell.apply(this, arguments);
-        renderEasySpellV2(w).catch(err => {
+        const isCurrent = practiceQuestionGuard(w);
+        return renderEasySpellV2(w).catch(err => {
           console.warn("Easy translated spelling render failed:", err);
-          originalSpell.apply(this, arguments);
+          if (isCurrent()) return originalSpell.apply(this, arguments);
         });
       };
       window.renderSpellV2.__easyTranslateWrapped = true;
@@ -12649,13 +12718,15 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   // Play the real dictionary audio and call done only when it ends/errors.
   // If no cached audio exists, use the existing pronunciation fetch path.
   window.practicePlayPronunciationAndThen = function(key, sourceBtn, done) {
+    const practice = activePracticeGame();
+    const isCurrent = practiceQuestionGuard(practice?.queue?.[practice.idx], practice);
     let finished = false;
 
     function finish() {
       if (finished) return;
       finished = true;
       if (sourceBtn && sourceBtn.classList) sourceBtn.classList.remove("playing");
-      if (typeof done === "function") done();
+      if ((!practice || isCurrent()) && typeof done === "function") done();
     }
 
     // Do not auto-play inside a muted practice section. Explicit Play sound
@@ -12694,6 +12765,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
 
         (async () => {
           const playableUrl = await practicePronunciationUrlForTest(w, audioUrl);
+          if (practice && !isCurrent()) return;
           const audio = createInlineAudio(playableUrl, w);
           currentAudio = audio;
           window.currentAudio = audio;
@@ -12862,12 +12934,8 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   function cleanSession(s) {
     const wrong = uniqueList(s.wrongKeys || []);
     const correctKeys = uniqueList(s.correctKeys || []);
-    const loadedWordKeys = uniqueList(s.loadedWordKeys || []);
-    const testedWordKeys = uniqueList(s.testedWordKeys || (
-      Array.isArray(s.correctKeys) && Array.isArray(s.wrongKeys)
-        ? [...s.correctKeys, ...s.wrongKeys]
-        : loadedWordKeys
-    ));
+    const loadedWordKeys = arrFromLookup(s.loadedWordKeys || [], true);
+    const testedWordKeys = practiceTestedWordKeys(s);
     const poolWordKeys = uniqueList(s.poolWordKeys || s.fullPoolWordKeys || []);
     const masteredWords = uniqueList(s.masteredWords || []);
     const learningWords = uniqueList(s.learningWords || wrong);
@@ -12889,6 +12957,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       correctKeys,
       loadedWordKeys,
       testedWordKeys,
+      skippedWordKeys: uniqueList(s.skippedWordKeys || []),
       poolWordKeys,
       poolConfig: s.poolConfig || null,
       poolDescription: s.poolDescription || "",
@@ -13567,12 +13636,9 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       learningWords,
       wrongKeys,
       correctKeys,
-      loadedWordKeys: uniqueList(s.loadedWordKeys || []),
-      testedWordKeys: uniqueList(s.testedWordKeys || (
-        Array.isArray(s.correctKeys) && Array.isArray(s.wrongKeys)
-          ? [...s.correctKeys, ...s.wrongKeys]
-          : s.loadedWordKeys || []
-      )),
+      loadedWordKeys: arrFromLookup(s.loadedWordKeys || [], true),
+      testedWordKeys: practiceTestedWordKeys(s),
+      skippedWordKeys: uniqueList(s.skippedWordKeys || []),
       poolWordKeys: uniqueList(s.poolWordKeys || s.fullPoolWordKeys || []),
       poolConfig: s.poolConfig || null,
 
@@ -16108,18 +16174,28 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     const visualRevealSrc = String(opts.visualRevealSrc || "").trim();
     const autoPlayAudio = opts.autoPlayAudio === true;
     const onContinue = opts.onContinue;
-    const onSkip = opts.onSkip || (activePracticeGame() ? (() => {
-      if (typeof window.skipCurrentPracticeWord === "function") window.skipCurrentPracticeWord();
-    }) : null);
     if (!word) return;
+    const practice = activePracticeGame();
+    const isCurrent = practiceQuestionGuard(word, practice);
+    if (practice && !isCurrent()) return;
+    const onSkip = opts.onSkip || (isCurrent() ? () => skipCurrentPracticeWord(word.key) : null);
 
     const el = ensureLearningOverlay();
+    const request = Symbol();
+    el.learningRequest = request;
+    const isOpen = () => el.learningRequest === request && el.classList.contains("show")
+      && (!practice || isCurrent());
+    const skipWord = () => {
+      if (!isOpen()) return;
+      window.closeEasyAnswerOverlay();
+      onSkip();
+    };
+    const skipHtml = onSkip ? '<button class="em-skip-btn" id="learningOverlaySkipBtn" type="button">Skip this word</button>' : "";
     const header = document.getElementById("emHeader");
     const headerText = document.getElementById("emHeaderText");
     const content = document.getElementById("emContent");
     const audioBtn = document.getElementById("emAudioBtn");
     const closeBtn = document.querySelector("#easyAnswerOverlay .em-close");
-    const practice = activePracticeGame();
     const showRepeatChoices = isWrong
       && practice?.mode === "spelling"
       && practice.repeatWrongSpelling === true;
@@ -16141,8 +16217,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       ? `✗ The correct answer was<br><b>${h(word.word)}</b><br><span style="font-size:11px;font-weight:800;opacity:.75">${sourceLabel}${zhOn() ? " · 中文" : ""}</span>`
       : `✓ More info<br><b>${h(word.word)}</b><br><span style="font-size:11px;font-weight:800;opacity:.75">${sourceLabel}${zhOn() ? " · 中文" : ""}</span>`;
 
-    content.innerHTML = `<div class="em-shimmer"></div><div class="em-shimmer" style="width:80%"></div><div class="em-shimmer" style="width:60%"></div>`;
+    content.innerHTML = `<div class="em-shimmer"></div><div class="em-shimmer" style="width:80%"></div><div class="em-shimmer" style="width:60%"></div>${skipHtml}`;
     el.classList.add("show");
+    const loadingSkip = document.getElementById("learningOverlaySkipBtn");
+    if (loadingSkip) loadingSkip.onclick = skipWord;
 
     const scrollEl = document.getElementById("emScroll");
     if (scrollEl) scrollEl.scrollTop = 0;
@@ -16153,6 +16231,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     } catch (err) {
       console.warn("Learning overlay dictionary fetch failed:", err);
     }
+    if (!isOpen()) return;
 
     const audioUrl = data?.audioUrl || "";
     audioBtn.disabled = !(audioUrl || word.vtc);
@@ -16184,7 +16263,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       <div class="em-overlay-actions">
         ${primaryActions}
         <button class="em-bookmark-btn" id="learningOverlayBookmarkBtn" type="button"></button>
-        ${onSkip ? `<button class="em-skip-btn" id="learningOverlaySkipBtn" type="button">Skip this word</button>` : ""}
+        ${skipHtml}
       </div>
     `;
 
@@ -16198,6 +16277,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
 
     content.querySelectorAll(".em-repeat-choice-btn").forEach(btn => {
       btn.onclick = () => {
+        if (!isOpen()) return;
         const count = Number(btn.dataset.repeatCount || 0);
         window.closeEasyAnswerOverlay();
         if (count > 0 && typeof window.beginImmediateSpellingRepeats === "function") {
@@ -16209,6 +16289,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     const contBtn = document.getElementById("learningOverlayContinueBtn");
     if (contBtn) {
       contBtn.onclick = () => {
+        if (!isOpen()) return;
         window.closeEasyAnswerOverlay();
         if (typeof onContinue === "function") onContinue();
       };
@@ -16216,10 +16297,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     const skipBtn = document.getElementById("learningOverlaySkipBtn");
     if (skipBtn && typeof onSkip === "function") {
       addHideTestWordButtonBelow(skipBtn, word);
-      skipBtn.onclick = () => {
-        window.closeEasyAnswerOverlay();
-        onSkip();
-      };
+      skipBtn.onclick = skipWord;
     }
   };
 
@@ -16297,6 +16375,8 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     window.renderMCV2 = async function(w) {
       const g = window.game;
       if (!g || !w) return current.apply(this, arguments);
+      const isCurrent = practiceQuestionGuard(w, g);
+      if (!isCurrent()) return;
 
       const others = (() => {
         if (typeof sample === "function") {
@@ -16340,6 +16420,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
         }
         return `<button class="game-option" data-key="${h(o.key)}">${h(o.word)}</button>`;
       }));
+      if (!isCurrent()) return;
 
       const promptHtml = (!isW2M && zhOn() && prompt.includes("\n"))
         ? (() => {
@@ -16370,6 +16451,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
 
     if (typeof mc === "function" && !mc.__learningStep2AnswerWrapped) {
       window.answerMCV2 = function(picked, correctKey, w) {
+        if (!practiceQuestionGuard(w)() || document.querySelector(".game-option:disabled")) return;
         const ok = picked === correctKey;
 
         if (typeof handleAnswer === "function") handleAnswer(w, ok);
@@ -16415,7 +16497,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     if (typeof sp === "function" && !sp.__learningStep2AnswerWrapped) {
       window.answerSpellV2 = function(w) {
         const inp = document.getElementById("spellInput");
-        if (!inp) return;
+        if (!inp || inp.disabled || !practiceQuestionGuard(w)()) return;
 
         const ans = inp.value;
         const ok = spellingAnswerMatches(w, ans);
@@ -18540,13 +18622,14 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     if (typeof orig !== "function" || orig.__zhBlurSpellWrapped) return false;
 
     window.renderSpellV2 = async function(w) {
+      const isCurrent = practiceQuestionGuard(w);
       const r = await orig.apply(this, arguments);
       // Only inject if zh translations are on (blur or always-on)
       if (!zhIsOn() || !w) return r;
       // Wait for DOM to settle after async render
       await new Promise(res => setTimeout(res, 80));
       const box = document.getElementById("spellHintBox");
-      if (!box) return r;
+      if (!box || !isCurrent()) return r;
       if (box.querySelector(".em-practice-zh")) return r; // already there
       // Fetch zh from learner cache or API
       let zh = "";
@@ -18573,7 +18656,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       } catch (err) {
         console.warn("[Step8] spell zh fetch failed:", err);
       }
-      if (zh) {
+      if (zh && isCurrent() && box.isConnected) {
         const div = document.createElement("div");
         div.className = "em-practice-zh";
         div.textContent = zh;
@@ -23178,28 +23261,21 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     if (wk < 5) return wk + "w ago";
     return new Date(iso).toLocaleDateString();
   }
-  function phIsExactPossible(sessionId) {
-    try {
-      const last = JSON.parse(localStorage.getItem("ielts_vocab_practice_last_loaded_pool_v1") || "null");
-      return !!(last && last.sessionId === sessionId && Array.isArray(last.wordKeys) && last.wordKeys.length);
-    } catch { return false; }
-  }
   function phRenderCard(s, isLatest, history, remainingCache) {
     const meta = PH_MODES[s.mode] || { ico: "🎮", name: s.mode || "Practice" };
-    const correct = (typeof s.correctAnswered === "number") ? s.correctAnswered
-                  : (Array.isArray(s.correctKeys) ? s.correctKeys.length : 0);
-    const total = s.sessionLength || s.total || s.totalAnswered || 0;
+    const score = practiceSessionScore(s);
+    const loaded = s.loadedWordKeys?.length || s.sessionLength || s.total || 0;
     const date = phRelative(s.endedAt || s.startedAt);
     const pool = window.displayPracticeDescription
       ? window.displayPracticeDescription(s)
       : String(s.poolDescription || s.description || "All words");
-    const poolSize = s.poolSize || total;
     const wrong = Array.isArray(s.wrongKeys) ? s.wrongKeys.length : 0;
+    const skipped = Array.isArray(s.skippedWordKeys) ? s.skippedWordKeys.length : 0;
     const spellingOption = s.spellTillRemember
       ? " · Spell till know"
       : "";
     const sId = String(s.id || "").replace(/'/g, "\\'");
-    const exactPossible = phIsExactPossible(s.id);
+    const exactPossible = window.practiceHistoryReplayKeys(s).length > 0;
     const repeatLabel = "↻";
     const repeatTitle = exactPossible ? "Repeat exact set" : "Repeat setup";
     const repeatFn = exactPossible ? "practiceRepeatExactSession" : "practiceRepeatSetupFromSession";
@@ -23218,10 +23294,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
             <span class="ph-mode-ico">${meta.ico}</span>
             <span class="ph-mode-name">${escapeHtml(meta.name)}</span>
           </div>
-          <div class="ph-score">${correct} / ${total}</div>
+          <div class="ph-score">${score.answered ? `${score.correct} / ${score.answered}` : "No answers"}</div>
         </div>
-        <div class="ph-pool">${escapeHtml(pool)}${spellingOption} · ${poolSize} loaded</div>
-        <div class="ph-date">${escapeHtml(date)}</div>
+        <div class="ph-pool">${escapeHtml(pool)}${spellingOption} · ${loaded} loaded${skipped ? ` · ${skipped} skipped` : ""}</div>
+        <div class="ph-date">${escapeHtml(date)}${s.completed === false ? " · ended early" : ""}</div>
         <div class="ph-actions">
           ${remainingBtn}
           <button class="ph-btn primary ph-btn-icon" title="${escapeHtml(repeatTitle)}" aria-label="${escapeHtml(repeatTitle)}" onclick="event.stopPropagation();${repeatFn}('${sId}')">${repeatLabel}</button>
@@ -23233,10 +23309,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   const PH_HISTORY_BATCH_SIZE = 20;
   let phHistoryOffset = 0;
   function phRenderPage(root, preserveOffset = false) {
-    let history = [];
-    try { history = JSON.parse(localStorage.getItem("ielts_vocab_practice_history_v1") || "[]"); }
-    catch { history = []; }
-    history = (Array.isArray(history) ? history : []).slice().reverse(); // newest first
+    const history = window.loadPracticeHistory().reverse(); // newest first
     if (!history.length) {
       root.innerHTML = `
         <div class="ph-page">
@@ -26261,7 +26334,11 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       if (!isObj(s)) return;
       var id = String(s.id || s.sessionId || s.startedAt || "");
       if (!id) return;
-      byId[id] = byId[id] ? Object.assign({}, byId[id], s) : s;
+      var previous = byId[id];
+      if (!previous) { byId[id] = s; return; }
+      var older = String(s.updatedAt || s.endedAt || s.startedAt || "") <
+        String(previous.updatedAt || previous.endedAt || previous.startedAt || "");
+      byId[id] = older ? Object.assign({}, s, previous) : Object.assign({}, previous, s);
     });
     var list = Object.keys(byId).map(function(id){ return byId[id]; });
     list.sort(function(x,y){ return String(x.startedAt||x.endedAt||"").localeCompare(String(y.startedAt||y.endedAt||"")); });
@@ -26460,6 +26537,18 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
              ",cv" + (r._consecWhoAmI||0) + ",vk" + (r._whoamiKnown ? 1 : 0);
     }).join("|");
   }
+  function sessionSignatures(p) {
+    return asArr(p.practice?.sessions).filter(isObj).map(s => JSON.stringify([
+      s.id || s.sessionId || s.startedAt,
+      s.endedAt || "",
+      s.completed !== false,
+      Number(s.totalAnswered || 0),
+      Number(s.correctAnswered || 0),
+      asArr(s.loadedWordKeys),
+      asArr(s.testedWordKeys).slice().sort(),
+      asArr(s.skippedWordKeys).slice().sort()
+    ])).sort();
+  }
   function payloadSig(p){
     p = upgradeToV6(p) || {};
     try {
@@ -26485,7 +26574,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
         // no-op sync look like a download (false "Merged").
         g2: JSON.stringify(gv2.items || []),
         dl: daily,
-        ses: asArr(p.practice&&p.practice.sessions).map(function(s){ return s&&(s.id||s.startedAt); }).sort(),
+        ses: sessionSignatures(p),
         lt: (p.practice||{}).lifetimeSessions || 0,
         pf: [pref.dictionarySource||"", pref.translationMode||"", pref.modeIntroDone?1:0]
       });
@@ -26503,7 +26592,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       progress: progSig(p.progress),
       goalItems: JSON.stringify(gv2.items||[]),
       dailyMet: Object.keys(dv2).sort().map(function(d){ var r=dv2[d]||{}; return d+":"+(r.goalMet?1:0); }),
-      sessions: asArr(p.practice&&p.practice.sessions).map(function(s){ return s&&(s.id||s.startedAt); }).sort(),
+      sessions: sessionSignatures(p),
       lifetime: (p.practice||{}).lifetimeSessions||0,
       prefs: [ (p.preferences||{}).dictionarySource||"", (p.preferences||{}).translationMode||"", (p.preferences||{}).modeIntroDone?1:0 ]
     };
@@ -27110,7 +27199,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     if (ev.key !== "Enter" || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.isComposing) return;
     const target = ev.target;
     const tag = String(target?.tagName || "").toLowerCase();
-    if (tag === "textarea" || target?.isContentEditable) return;
+    if (tag === "textarea" || target?.isContentEditable || target?.closest?.("button, a")) return;
 
     const overlay = document.getElementById("easyAnswerOverlay");
     if (overlay && overlay.classList.contains("show")) {
@@ -27223,7 +27312,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   function answerSpellTillRemember(w) {
     const g = window.game;
     const inp = document.getElementById("spellInput");
-    if (!g || !w || !inp || inp.disabled) return;
+    if (!g || !w || !inp || inp.disabled || !practiceQuestionGuard(w, g)()) return;
 
     if (g.repeatWrongSpelling && Number(g.pendingSpellingRepeats || 0) > 0
       && g.spellingRepeatWordKey === w.key

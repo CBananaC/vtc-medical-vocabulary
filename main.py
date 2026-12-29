@@ -1802,7 +1802,7 @@ def _sync_drive_update(access_token: str, file_id: str, payload: Dict[str, Any])
     return resp.json()
 
 
-def _sync_arr(v: Any) -> List[str]:
+def _sync_arr(v: Any, *, keep_order: bool = False) -> List[str]:
     if isinstance(v, list):
         vals = v
     elif isinstance(v, dict):
@@ -1816,7 +1816,7 @@ def _sync_arr(v: Any) -> List[str]:
             continue
         seen.add(s)
         out.append(s)
-    return sorted(out)
+    return out if keep_order else sorted(out)
 
 
 def _sync_sessions(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -1834,13 +1834,17 @@ def _sync_sessions(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
             continue
         wrong_keys = _sync_arr(s.get("wrongKeys") or [])
         correct_keys = _sync_arr(s.get("correctKeys") or [])
-        loaded_word_keys = _sync_arr(s.get("loadedWordKeys") or [])
+        loaded_word_keys = _sync_arr(s.get("loadedWordKeys") or [], keep_order=True)
         if isinstance(s.get("testedWordKeys"), list):
             tested_word_keys = _sync_arr(s.get("testedWordKeys") or [])
-        elif isinstance(s.get("correctKeys"), list) and isinstance(s.get("wrongKeys"), list):
+        elif isinstance(s.get("correctKeys"), list) or isinstance(s.get("wrongKeys"), list):
             tested_word_keys = _sync_arr(correct_keys + wrong_keys)
-        else:
+        elif s.get("completed") is True and (
+            s.get("totalAnswered") is None or int(s["totalAnswered"] or 0) >= len(loaded_word_keys)
+        ):
             tested_word_keys = loaded_word_keys
+        else:
+            tested_word_keys = []
         mastered = _sync_arr(s.get("masteredWords") or [])
         learning = _sync_arr(s.get("learningWords") or wrong_keys)
         out.append({
@@ -1861,6 +1865,7 @@ def _sync_sessions(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
             "correctKeys": correct_keys,
             "loadedWordKeys": loaded_word_keys,
             "testedWordKeys": tested_word_keys,
+            "skippedWordKeys": _sync_arr(s.get("skippedWordKeys") or []),
             "poolWordKeys": _sync_arr(s.get("poolWordKeys") or s.get("fullPoolWordKeys") or []),
             "poolConfig": s.get("poolConfig") if isinstance(s.get("poolConfig"), dict) else None,
             "poolDescription": s.get("poolDescription") or "",
@@ -2300,7 +2305,10 @@ def _v6_merge_sessions(a, b) -> List[Dict[str, Any]]:
         sid = str(s.get("id") or s.get("sessionId") or s.get("startedAt") or "")
         if not sid:
             continue
-        by_id[sid] = {**by_id.get(sid, {}), **s}
+        previous = by_id.get(sid, {})
+        current_time = str(s.get("updatedAt") or s.get("endedAt") or s.get("startedAt") or "")
+        previous_time = str(previous.get("updatedAt") or previous.get("endedAt") or previous.get("startedAt") or "")
+        by_id[sid] = {**s, **previous} if current_time < previous_time else {**previous, **s}
     out = sorted(by_id.values(), key=lambda s: str(s.get("startedAt") or s.get("endedAt") or ""))
     return out
 
@@ -2678,7 +2686,7 @@ def _sync_sessions_v4(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
         row["learningWords"] = _sync_arr(row.get("learningWords") or row.get("wrongKeys") or [])
         row["wrongKeys"] = _sync_arr(row.get("wrongKeys") or [])
         row["correctKeys"] = _sync_arr(row.get("correctKeys") or [])
-        row["loadedWordKeys"] = _sync_arr(row.get("loadedWordKeys") or [])
+        row["loadedWordKeys"] = _sync_arr(row.get("loadedWordKeys") or [], keep_order=True)
         row["testedWordKeys"] = _sync_arr(row.get("testedWordKeys") or [])
         row["poolWordKeys"] = _sync_arr(row.get("poolWordKeys") or [])
         if not isinstance(row.get("poolConfig"), dict):
