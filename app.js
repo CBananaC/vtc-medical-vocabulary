@@ -206,9 +206,8 @@ async function loadBundledVocabularyLists() {
 })();
 
 /* ============================================================
-   APP UI REFRESH — cache-only, data-safe
-   Clears this app's cached frontend assets without touching
-   localStorage, IndexedDB, progress, or Google Drive data.
+   APP UI REFRESH
+   Requests the latest page while keeping saved study data.
    ============================================================ */
 (function(){
   if (window.__appUiRefreshV1) return;
@@ -224,25 +223,16 @@ async function loadBundledVocabularyLists() {
       btn.setAttribute("aria-busy", "true");
     });
 
-    // Keep the last complete offline copy. A refresh must not erase it.
     if (navigator.onLine === false) {
-      toast("Offline — your downloaded vocabulary is still available");
+      toast("Connect to the internet to refresh the app");
       buttons.forEach(btn => { btn.disabled = false; btn.classList.remove("is-refreshing"); btn.removeAttribute("aria-busy"); });
       return;
     }
-    try {
-      if (navigator.serviceWorker?.getRegistrations) {
-        const registrations = await navigator.serviceWorker.getRegistrations();
-        await Promise.race([Promise.all(registrations.map(reg => reg.update().catch(() => null))), new Promise(resolve => setTimeout(resolve, 2500))]);
-      }
-    } catch (err) {
-      console.warn("App update check failed; reloading anyway:", err);
-    }
-
     // Query-bust the document itself. This does not alter app data and also
     // works when the page is opened directly from a local file URL.
     try {
       const url = new URL(window.location.href);
+      if (url.protocol === "https:" || url.protocol === "http:") url.pathname = "/online";
       url.searchParams.set("ui_refresh", String(Date.now()));
       window.location.replace(url.href);
     } catch {
@@ -6893,12 +6883,6 @@ setTimeout(() => {
   function renderPracticeRoot() {
     const root = document.getElementById("practiceRoot");
     if (!root) return;
-    // Skip Layer 0 entirely when there's nothing to show (no previous practice
-    // and no history) — go straight to Layer 1 (filter selection).
-    if (wizard.step === 0) {
-      const hasHistory = loadHistory().length > 0 || loadLastCfg();
-      if (!hasHistory) wizard.step = 1;
-    }
     if (wizard.step === 0 && typeof window.renderPracticeHistoryPage === "function") {
       window.renderPracticeHistoryPage(root, !!root.querySelector(".ph-page"));
       return;
@@ -6909,14 +6893,11 @@ setTimeout(() => {
   }
   window.renderPracticeRoot = renderPracticeRoot;
 
-  window.preparePracticeHistoryHome = function(reason) {
-    if (loadHistory().length > 0) {
-      wizard.step = 0;
-      historyTab = "sessions";
-      historyPageCount = 1;
-      return true;
-    }
-    return false;
+  window.preparePracticeHistoryHome = function() {
+    wizard.step = 0;
+    historyTab = "sessions";
+    historyPageCount = 1;
+    return true;
   };
 
   // ── Layer 0: Practice history list + New Practice ──
@@ -7182,7 +7163,7 @@ setTimeout(() => {
           <span class="v">${pool.length}</span>
         </div>
         <div class="pw-nav">
-          ${(loadHistory().length > 0 || loadLastCfg()) ? `<button class="pw-btn secondary" onclick="practiceGoStep(0)">‹ Back</button>` : ""}
+          <button class="pw-btn secondary" onclick="practiceGoStep(0)">‹ Back</button>
           <button class="pw-btn primary" ${canProceed ? "" : "disabled"} onclick="practiceGoStep(2)">Next ›</button>
         </div>
       </div>
@@ -23382,15 +23363,18 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   let phHistoryOffset = 0;
   function phRenderPage(root, preserveOffset = false) {
     const history = window.loadPracticeHistory().reverse(); // newest first
+    const header = `<div class="ph-heading">
+      <div class="ph-title">Practice History</div>
+      <button class="pw-btn primary ph-new-practice" type="button" onclick="practiceStartFresh()">New Practice</button>
+    </div>`;
     if (!history.length) {
       root.innerHTML = `
         <div class="ph-page">
           <div class="ph-sticky-head">
-            <div class="ph-title">Practice History</div>
+            ${header}
           </div>
-          <div class="ph-empty">No sessions yet. Tap + New Practice below.</div>
+          <div class="ph-empty">No sessions yet.</div>
         </div>
-        <div class="ph-fab-bar"><button class="ph-fab-btn" onclick="practiceStartFresh()" aria-label="New Practice">+</button></div>
       `;
       return;
     }
@@ -23409,14 +23393,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     root.innerHTML = `
       <div class="ph-page">
         <div class="ph-sticky-head">
-          <div class="ph-title">Practice History</div>
+          ${header}
           ${phRenderCard(latest, true, history, remainingCache)}
         </div>
         <div class="ph-feed">${restCardsHtml}${controls}</div>
-        <div class="ph-feed-padding"></div>
-      </div>
-      <div class="ph-fab-bar">
-        <button class="ph-fab-btn" onclick="practiceStartFresh()" aria-label="New Practice">+</button>
       </div>
     `;
   }
@@ -24180,9 +24160,18 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     .ph-title {
       font-family: 'Fraunces', serif; font-weight: 700;
       font-size: 26px; line-height: 1.1;
-      margin: 0 0 14px 4px;
+      margin: 0 0 0 4px;
       color: var(--ink);
     }
+    .ph-heading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .ph-new-practice { flex: none; min-height: 44px; padding: 9px 14px; }
     .ph-feed { display: flex; flex-direction: column; gap: 14px; padding-top: 14px; }
     .ph-card {
       background: white;
@@ -24295,43 +24284,11 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       border-color: #FECDD3;
     }
     .ph-btn.danger:hover { background: #FECDD3; }
-    .ph-feed-padding { height: 110px; }
     .ph-empty {
       padding: 28px 16px;
       text-align: center;
       font-size: 13px; color: var(--muted); font-weight: 700;
     }
-    .ph-fab-bar {
-      position: fixed;
-      left: 0; right: 0;
-      bottom: calc(82px + env(safe-area-inset-bottom, 0px));
-      max-width: 480px; margin: 0 auto;
-      padding: 8px 18px;
-      z-index: 50;
-      display: flex; justify-content: flex-end;
-      pointer-events: none;
-    }
-    .ph-fab-btn {
-      pointer-events: auto;
-      background: linear-gradient(135deg, #A78BFA, #F472B6);
-      color: white;
-      border: none;
-      border-radius: 999px;
-      width: 58px;
-      height: 58px;
-      min-width: 58px;
-      padding: 0;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 34px; font-weight: 900;
-      line-height: 1;
-      font-family: inherit;
-      box-shadow: 0 12px 30px rgba(60, 30, 120, 0.34);
-      cursor: pointer;
-      transition: transform .12s, box-shadow .12s;
-    }
-    .ph-fab-btn:active { transform: scale(.96); }
 
     /* Word sheet: per-skill chip row */
     .ws-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }

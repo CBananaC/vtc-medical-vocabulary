@@ -15,7 +15,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-<link rel="stylesheet" href="/styles.css?v=20261229-hide-v106">
+<link rel="stylesheet" href="/styles.css?v=20261230-online-v107">
 <script src="https://accounts.google.com/gsi/client" async></script>
 </head>
 <body>
@@ -102,7 +102,7 @@
     <div class="page" data-page="settings">
       <div class="practice-hero">
         <div class="practice-title display">Settings</div>
-        <div class="practice-sub">Backup, sync, and app options</div>
+        <div class="practice-sub">Backup, sync, and app options · App v107</div>
       </div>
       <div class="settings-list">
         <div class="settings-group-label" id="learningSettingsLabel">Learning options</div>
@@ -147,14 +147,6 @@
             <span class="chev" aria-hidden="true">›</span>
           </button>
           <div id="vocabImportStatus" class="vocab-import-status" role="status"></div>
-        </div>
-
-        <div class="settings-group-label">Offline access</div>
-        <div class="settings-group">
-          <div class="settings-row">
-            <div class="l">Offline vocabulary · App v106<div class="desc" id="offlineStatusDesc" role="status">Checking download…</div></div>
-            <button type="button" id="offlineDownloadBtn" style="font:inherit;padding:7px 10px;border-radius:10px;border:1px solid currentColor;background:transparent;color:inherit">Download / retry</button>
-          </div>
         </div>
 
         <div class="settings-group-label">Cloud sync</div>
@@ -543,88 +535,33 @@
 <script>
 (function(){
   "use strict";
-  const status = document.getElementById("offlineStatusDesc");
-  const button = document.getElementById("offlineDownloadBtn");
-  let registration, busy = false, checkId = 0, lastUpdateCheck = 0;
-  const version = "20261229-hide-v106";
-
-  function workerRequest(type, timeout = 3000) {
-    const worker = navigator.serviceWorker.controller;
-    if (!worker) return Promise.resolve({ready:false});
-    return new Promise(resolve => {
-      const channel = new MessageChannel();
-      const timer = setTimeout(() => { channel.port1.close(); resolve({ready:false}); }, timeout);
-      channel.port1.onmessage = event => {
-        clearTimeout(timer);
-        channel.port1.close();
-        resolve(event.data || {ready:false});
-      };
-      try { worker.postMessage({type}, [channel.port2]); }
-      catch { clearTimeout(timer); channel.port1.close(); resolve({ready:false}); }
-    });
-  }
-
-  async function check() {
-    const id = ++checkId;
-    if (!("serviceWorker" in navigator)) {
-      status.textContent = "Offline storage is not supported in this browser.";
-      button.disabled = true;
-      return;
-    }
-    const data = await workerRequest("VTC_OFFLINE_STATUS");
-    if (id !== checkId || busy) return;
-    const offline = navigator.onLine === false;
-    if (data.ready && data.version === version) {
-      status.textContent = offline
-        ? "Offline — vocabulary available. Progress is saved on this device."
-        : "Ready for offline use — all course vocabulary downloaded. Previously played audio is available if cached.";
-      button.textContent = "Check offline copy";
-      button.disabled = offline;
-    } else {
-      status.textContent = offline
-        ? "Not fully downloaded. Connect to the internet first."
-        : registration?.installing
-          ? "Downloading vocabulary for offline use…"
-          : "Not ready yet. Download the vocabulary while online.";
-      button.textContent = "Download / retry";
-      button.disabled = offline;
-    }
-  }
-
-  function watch(reg) {
-    registration = reg;
-    const track = worker => worker?.addEventListener("statechange", check);
-    track(reg.installing);
-    reg.addEventListener("updatefound", () => { track(reg.installing); check(); });
-  }
-
-  // Check the network independently of worker installation. A slow catalogue
-  // download must not hide an available UI update from a resumed tab.
-  const releaseNumber = value => Number(value?.match(/-v(\d+)$/)?.[1] || 0);
+  const release = 107;
+  let lastUpdateCheck = 0;
   let probing = false;
+
+  async function retireLegacyWorker() {
+    try {
+      const registration = await navigator.serviceWorker?.getRegistration("/");
+      const worker = registration?.active || registration?.waiting || registration?.installing;
+      if (worker && new URL(worker.scriptURL).pathname === "/sw.js") await registration.update();
+    } catch {}
+  }
+
   async function checkForUpdate(force = false) {
     if (navigator.onLine === false || document.visibilityState === "hidden" || probing) return;
     const now = Date.now();
     if (force !== true && now - lastUpdateCheck < 60000) return;
     lastUpdateCheck = now;
     probing = true;
-    registration?.update().catch(() => {});
+    retireLegacyWorker();
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 10000);
     try {
       const res = await fetch("/sw.js?release=" + now, {cache:"no-store", signal:abort.signal});
       if (!res.ok) return;
       const remote = (await res.text()).match(/const CACHE_NAME = "ielts-vocab-pwa-v(\d+)-/);
-      if (remote && Number(remote[1]) > releaseNumber(version)) offerUpdate();
+      if (remote && Number(remote[1]) > release) offerUpdate();
     } catch {} finally { clearTimeout(timer); probing = false; }
-  }
-
-  async function onControllerChange() {
-    check();
-    const {version: activeVersion} = await workerRequest("VTC_APP_VERSION");
-    // An older worker may still be downloading this page's assets.
-    if (releaseNumber(activeVersion) > releaseNumber(version)) offerUpdate();
-    else if (activeVersion && activeVersion !== version) checkForUpdate(true);
   }
 
   function offerUpdate() {
@@ -638,45 +575,13 @@
     document.body.append(update);
   }
 
-  async function setup() {
-    if (!("serviceWorker" in navigator)) return check();
-    try {
-      watch(await navigator.serviceWorker.register("/sw.js", {scope:"/", updateViaCache:"none"}));
-      checkForUpdate();
-    } catch (error) { console.warn("Offline setup failed:", error); }
-    check();
-  }
-
-  button.addEventListener("click", async () => {
-    if (busy || navigator.onLine === false) return;
-    busy = true;
-    button.disabled = true;
-    status.textContent = "Checking / downloading offline vocabulary…";
-    try {
-      if (!registration) await setup();
-      if (registration) await registration.update().catch(() => {});
-      const data = await workerRequest("VTC_OFFLINE_STATUS");
-      if (!data.ready && navigator.serviceWorker.controller?.scriptURL?.endsWith("/sw.js")) {
-        await workerRequest("VTC_OFFLINE_REPAIR", 90000);
-      }
-    } finally { busy = false; button.disabled = false; check(); }
-  });
-
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
-    window.addEventListener("online", () => {
-      lastUpdateCheck = 0;
-      if (!registration) setup();
-      else { check(); checkForUpdate(); }
-    });
-    window.addEventListener("offline", check);
-    window.addEventListener("pageshow", event => { check(); checkForUpdate(event.persisted); });
-    document.addEventListener("visibilitychange", () => checkForUpdate());
-    setInterval(checkForUpdate, 300000);
-  }
-  setup();
+  window.addEventListener("online", () => checkForUpdate(true));
+  window.addEventListener("pageshow", event => checkForUpdate(event.persisted));
+  document.addEventListener("visibilitychange", () => checkForUpdate());
+  setInterval(checkForUpdate, 300000);
+  checkForUpdate();
 })();
 </script>
-<script src="/app.js?v=20261229-hide-v106"></script>
+<script src="/app.js?v=20261230-online-v107"></script>
 </body>
 </html>
