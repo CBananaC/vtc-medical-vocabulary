@@ -358,14 +358,6 @@ async function loadBundledVocabularyLists() {
 
   window.beginImmediateSpellingRepeats = beginImmediateSpellingRepeats;
 
-  function renderCompletedSpellingRepeat(w) {
-    const g = window.game;
-    const renderer = g?.spellTillRemember
-      ? window.renderSpellTillRememberCorrectActions
-      : window.renderLearningCorrectActions;
-    if (typeof renderer === "function") renderer(w);
-  }
-
   function handleImmediateSpellingRepeat(w) {
     const g = window.game;
     const inp = document.getElementById("spellInput");
@@ -399,10 +391,7 @@ async function loadBundledVocabularyLists() {
 
     g.pendingSpellingRepeats = Math.max(0, Number(g.pendingSpellingRepeats || 0) - 1);
     if (g.pendingSpellingRepeats > 0) {
-      if (activePracticeGame()?.audioMuted !== true && typeof practicePlayPronunciation === "function") {
-        practicePlayPronunciation(w.key);
-      }
-      renderSameSpellingQuestion(w, Date.now() + 1000);
+      reviewCorrectSpelling(w, () => renderSameSpellingQuestion(w, 0));
       return true;
     }
 
@@ -411,7 +400,7 @@ async function loadBundledVocabularyLists() {
       && typeof window.scheduleSpellTillRememberReview === "function") {
       window.scheduleSpellTillRememberReview(g, w);
     }
-    renderCompletedSpellingRepeat(w);
+    reviewCorrectSpelling(w);
     return true;
   }
 
@@ -988,8 +977,8 @@ function saveAll() {
   try { localStorage.removeItem(LS.DICT); } catch {}
   try { localStorage.removeItem(LS.EASY_DICT); } catch {}
 }
-function saveReview() { localStorage.setItem(LS.REVIEW, JSON.stringify(needsReview)); }
-function saveKnown() { localStorage.setItem(LS.KNOWN, JSON.stringify(known)); }
+function saveReview() { return safeLocalSet(LS.REVIEW, JSON.stringify(needsReview)); }
+function saveKnown() { return safeLocalSet(LS.KNOWN, JSON.stringify(known)); }
 function saveCollapsed() { localStorage.setItem(LS.COLLAPSED, JSON.stringify(collapsedSections)); }
 
 function loadState() {
@@ -4427,6 +4416,19 @@ function addSpellingAnswerEditor(container, word, onChange) {
   restore.onclick = () => persist([], "Original answers restored.");
   refresh();
   container.appendChild(editor);
+}
+
+// The review owns advancement. Neither audio completion nor an automatic
+// respell should take the learner away before they have read the answer.
+function reviewCorrectSpelling(word, proceed = () => window.nextQuestionV2()) {
+  const isCurrent = practiceQuestionGuard(word);
+  if (!isCurrent()) return;
+  return window.openLearningAnswerOverlay({
+    word, isWrong: false, spellingReview: true, autoPlayAudio: true,
+    correctAnswer: window.spellingFullFormFor?.(word) || word.word,
+    onContinue: () => { if (isCurrent()) proceed(); },
+    onSkip: () => skipCurrentPracticeWord(word.key)
+  });
 }
 
 function spellingAnswerMatches(w, answer) {
@@ -8364,33 +8366,11 @@ setTimeout(() => {
 
     renderGameTopbar();
 
-    const body = $("gameBody");
-    const result = document.createElement("div");
-    result.style.marginTop = "12px";
-    result.style.textAlign = "center";
-    result.style.fontWeight = "700";
-    result.innerHTML = ok
-      ? `<div style="color:#3F6212">✓ Correct!</div>`
-      : `<div style="color:#9F1239">Correct: <b>${escapeHtml(window.spellingFullFormFor?.(w) || w.word)}</b></div>`;
-    body.appendChild(result);
-    addSpellingAnswerEditor(body, w, answer => {
-      const label = result.querySelector("b");
-      if (label) label.textContent = answer;
-    });
-
-    const next = document.createElement("button");
-    next.className = "game-btn primary";
-    next.style.marginTop = "12px";
-    next.textContent = "Playing pronunciation…";
-    next.disabled = true;
-    body.appendChild(next);
-
-    practicePlayPronunciationAndThen(w.key, inp, () => {
-      next.textContent = "Continue";
-      next.disabled = false;
-      next.onclick = nextQuestionV2;
-      // Auto-advance only on correct, to match prior UX
-      if (ok) nextQuestionV2();
+    if (ok) return reviewCorrectSpelling(w);
+    return window.openLearningAnswerOverlay({
+      word: w, isWrong: true, spellingComparison: true, wrongAnswer: ans,
+      correctAnswer: window.spellingFullFormFor?.(w) || w.word,
+      onContinue: nextQuestionV2
     });
   }
 
@@ -16366,11 +16346,12 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     header.classList.toggle("wrong", isWrong);
     header.classList.toggle("correct", !isWrong);
 
-    // Wrong answer must be read before continuing.
+    const spellingReview = opts.spellingReview === true;
+    const mustContinue = isWrong || spellingReview;
     if (closeBtn) {
-      closeBtn.style.visibility = isWrong ? "hidden" : "";
-      closeBtn.disabled = isWrong;
-      closeBtn.setAttribute("aria-hidden", isWrong ? "true" : "false");
+      closeBtn.style.visibility = mustContinue ? "hidden" : "";
+      closeBtn.disabled = mustContinue;
+      closeBtn.setAttribute("aria-hidden", String(mustContinue));
     }
 
     const sourceLabel = word.vtc
@@ -16378,7 +16359,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       : (currentSource() === "learner" ? "Learner" : "Collegiate");
     headerText.innerHTML = isWrong
       ? `✗ The correct answer was<br><b>${h(word.word)}</b><br><span style="font-size:11px;font-weight:800;opacity:.75">${sourceLabel}${zhOn() ? " · 中文" : ""}</span>`
-      : `✓ More info<br><b>${h(word.word)}</b><br><span style="font-size:11px;font-weight:800;opacity:.75">${sourceLabel}${zhOn() ? " · 中文" : ""}</span>`;
+      : `✓ ${spellingReview ? "Correct!" : "More info"}<br><b>${h(spellingReview ? opts.correctAnswer : word.word)}</b><br><span style="font-size:11px;font-weight:800;opacity:.75">${sourceLabel}${zhOn() ? " · 中文" : ""}</span>`;
 
     content.innerHTML = `<div class="em-shimmer"></div><div class="em-shimmer" style="width:80%"></div><div class="em-shimmer" style="width:60%"></div>${skipHtml}`;
     el.classList.add("show");
@@ -16388,26 +16369,9 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     const scrollEl = document.getElementById("emScroll");
     if (scrollEl) scrollEl.scrollTop = 0;
 
-    let data = null;
-    try {
-      data = await collectLearningDefinitions(word);
-    } catch (err) {
-      console.warn("Learning overlay dictionary fetch failed:", err);
-    }
-    if (!isOpen()) return;
-
-    const audioUrl = data?.audioUrl || "";
-    audioBtn.disabled = !(audioUrl || word.vtc);
-    audioBtn.onclick = () => {
-      if (audioUrl) {
-        createInlineAudio(audioUrl, word).play().catch(() => toast("Audio failed"));
-      } else if (typeof playAudioFor === "function") {
-        playAudioFor(word.key, audioBtn);
-      }
-    };
-
-    const pron = data?.pronunciation || word.vtc?.pronunciation || "";
-    const pronHtml = pron ? `<div class="em-pron">/${h(pron)}/</div>` : "";
+    // Mount review actions before waiting for optional dictionary data.
+    audioBtn.disabled = true;
+    audioBtn.onclick = null;
     const visualHtml = visualRevealSrc
       ? `<figure class="em-visual-answer"><img src="${h(visualRevealSrc)}" alt="Revealed visual anatomy answer" /></figure>`
       : "";
@@ -16421,8 +16385,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
 
     content.innerHTML = `
       ${visualHtml}
-      ${pronHtml}
-      <div class="em-def-list">${renderLearningDefinitionsHtml(data)}</div>
+      <div class="em-def-list"><div class="em-shimmer"></div></div>
       <div class="em-overlay-actions">
         ${primaryActions}
         <button class="em-bookmark-btn" id="learningOverlayBookmarkBtn" type="button"></button>
@@ -16433,6 +16396,26 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     if (typeof window.bindWordBookmarkButton === "function") {
       window.bindWordBookmarkButton(document.getElementById("learningOverlayBookmarkBtn"), word);
     }
+
+    if (spellingReview) {
+      addSpellingAnswerEditor(content, word, updated => {
+        const heading = headerText.querySelector("b");
+        if (heading) heading.textContent = updated;
+      });
+    }
+    const definitions = content.querySelector(".em-def-list");
+    Promise.resolve(collectLearningDefinitions(word)).catch(() => null).then(data => {
+      if (!isOpen() || !definitions.isConnected) return;
+      const pron = data?.pronunciation || word.vtc?.pronunciation || "";
+      definitions.innerHTML = (pron ? `<div class="em-pron">/${h(pron)}/</div>` : "") +
+        renderLearningDefinitionsHtml(data);
+      const audioUrl = data?.audioUrl || "";
+      audioBtn.disabled = !(audioUrl || word.vtc);
+      audioBtn.onclick = () => {
+        if (audioUrl) createInlineAudio(audioUrl, word).play().catch(() => toast("Audio failed"));
+        else if (typeof playAudioFor === "function") playAudioFor(word.key, audioBtn);
+      };
+    });
 
     if ((isWrong || autoPlayAudio) && activePracticeGame()?.audioMuted !== true) {
       try { practicePlayPronunciation(word.key, audioBtn); } catch (err) { console.warn("Answer audio failed:", err); }
@@ -16676,15 +16659,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
         if (typeof renderGameTopbar === "function") renderGameTopbar();
 
         if (ok) {
-          const body = document.getElementById("gameBody");
-          if (body && !body.querySelector(".learning-correct-result")) {
-            const result = document.createElement("div");
-            result.className = "learning-correct-result";
-            result.style.cssText = "margin-top:12px;text-align:center;color:#3F6212;font-weight:800";
-            result.textContent = "✓ Correct!";
-            body.appendChild(result);
-          }
-          renderLearningCorrectActions(w);
+          reviewCorrectSpelling(w);
         } else {
           window.openLearningAnswerOverlay({
             word: w,
@@ -27348,7 +27323,7 @@ function setupPerSkillModel() {
   }
 
   function handlePracticeEnter(ev) {
-    if (ev.key !== "Enter" || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.isComposing) return;
+    if (ev.repeat || ev.key !== "Enter" || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.isComposing) return;
     const target = ev.target;
     const tag = String(target?.tagName || "").toLowerCase();
     if (tag === "textarea" || target?.isContentEditable || target?.closest?.("button, a")) return;
@@ -27406,61 +27381,6 @@ function setupPerSkillModel() {
     return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
   }
 
-  function addCorrectActions(w) {
-    const body = document.getElementById("gameBody");
-    if (!body || body.querySelector(".str-correct-actions")) return;
-
-    const result = document.createElement("div");
-    result.className = "str-correct-result";
-    result.style.cssText = "margin-top:12px;text-align:center;color:#3F6212;font-weight:800";
-    result.textContent = "✓ Correct!";
-    body.appendChild(result);
-    appendTypedStudyFeedback(body, w);
-
-    const row = document.createElement("div");
-    row.className = "em-correct-actions str-correct-actions";
-    row.innerHTML = `
-      <button class="em-action-btn secondary" id="strMoreInfoBtn">📖 More Info</button>
-      <button class="em-action-btn em-skip-action" id="strSkipBtn">Skip this word</button>
-      <button class="em-action-btn primary" id="strContinueBtn">Continue ›</button>
-      <button class="em-bookmark-btn" id="strBookmarkBtn" type="button"></button>
-    `;
-    body.appendChild(row);
-    addSpellingAnswerEditor(body, w);
-
-    if (typeof window.bindWordBookmarkButton === "function") {
-      window.bindWordBookmarkButton(document.getElementById("strBookmarkBtn"), w);
-    }
-
-    const more = document.getElementById("strMoreInfoBtn");
-    const skip = document.getElementById("strSkipBtn");
-    const cont = document.getElementById("strContinueBtn");
-    if (skip) {
-      skip.onclick = () => skipCurrentPracticeWord();
-      addHideTestWordButtonBelow(skip, w);
-    }
-    if (more) {
-      more.onclick = () => {
-        if (typeof window.openLearningAnswerOverlay === "function") {
-          const correctAnswer = typeof window.spellingFullFormFor === "function"
-            ? window.spellingFullFormFor(w)
-            : w.word;
-          window.openLearningAnswerOverlay({ word: w, isWrong: false, correctAnswer, onContinue: () => {}, onSkip: () => skipCurrentPracticeWord() });
-        }
-      };
-    }
-    if (cont) cont.onclick = () => {
-      if (typeof window.nextQuestionV2 === "function") window.nextQuestionV2();
-    };
-
-    if (activePracticeGame()?.audioMuted !== true) {
-      practicePlayPronunciation(w.key);
-    }
-
-  }
-
-  window.renderSpellTillRememberCorrectActions = addCorrectActions;
-
   function answerSpellTillRemember(w) {
     const g = window.game;
     const inp = document.getElementById("spellInput");
@@ -27507,7 +27427,7 @@ function setupPerSkillModel() {
       return;
     }
 
-    addCorrectActions(w);
+    reviewCorrectSpelling(w);
   }
 
   function install() {
