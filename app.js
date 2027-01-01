@@ -11808,6 +11808,10 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   // ---------- Wrap localStorage.setItem to detect changes to sync-relevant keys ----------
   const _origSetItem = localStorage.setItem.bind(localStorage);
   localStorage.setItem = function(key, val) {
+    // Older render hooks rewrite identical goal/skill data. Let the active
+    // sync engine decide whether new content actually needs uploading.
+    const watched = SYNC_KEYS.includes(key);
+    const changed = watched && localStorage.getItem(key) !== String(val);
     try { _origSetItem(key, val); }
     catch (e) {
       // Quota errors or others — still fire any side-effects we want
@@ -11816,8 +11820,9 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     if (window.__cloudApplyingRemotePayloadV4 || window.__v6Applying) {
       return;
     }
-    if (SYNC_KEYS.indexOf(key) !== -1) {
-      markDataChanged();
+    if (changed) {
+      if (window.cleanSyncV6) window.cleanSyncV6.schedule("storage-change");
+      else markDataChanged();
     }
   };
 
@@ -26624,6 +26629,13 @@ function setupPerSkillModel() {
       asArr(s.skippedWordKeys).slice().sort()
     ])).sort();
   }
+  // Flask may sort object fields. Preserve the order of goals, but
+  // compare each goal by content so an accepted upload can settle.
+  function goalItemsSig(items) {
+    return JSON.stringify(asArr(items).map(item =>
+      isObj(item) ? Object.keys(item).sort().map(key => [key, item[key]]) : item
+    ));
+  }
   function payloadSig(p){
     p = upgradeToV6(p) || {};
     try {
@@ -26648,7 +26660,7 @@ function setupPerSkillModel() {
         // Goal: compare CONTENT only (the items), not the updatedAt timestamp,
         // and ignore the legacy v1 stub — those churn locally and would make a
         // no-op sync look like a download (false "Merged").
-        g2: JSON.stringify(gv2.items || []),
+        g2: goalItemsSig(gv2.items),
         dl: daily,
         ses: sessionSignatures(p),
         lt: (p.practice||{}).lifetimeSessions || 0,
@@ -26666,7 +26678,7 @@ function setupPerSkillModel() {
       knownMeaning: Object.keys(p.knownMeaning||{}).sort(),
       knownSpelling: Object.keys(p.knownSpelling||{}).sort(),
       progress: progSig(p.progress),
-      goalItems: JSON.stringify(gv2.items||[]),
+      goalItems: goalItemsSig(gv2.items),
       dailyMet: Object.keys(dv2).sort().map(function(d){ var r=dv2[d]||{}; return d+":"+(r.goalMet?1:0); }),
       sessions: sessionSignatures(p),
       lifetime: (p.practice||{}).lifetimeSessions||0,

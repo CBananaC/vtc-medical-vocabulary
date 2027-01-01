@@ -1,11 +1,11 @@
 // Retirement worker for devices with a previous offline installation.
 // Older tabs detect the new release using the legacy cache-name marker below.
-// const CACHE_NAME = "ielts-vocab-pwa-v109-20270101-marks-v109";
-const APP_VERSION = "20270101-marks-v109";
+// const CACHE_NAME = "ielts-vocab-pwa-v110-20270101-marks-v110";
+const APP_VERSION = "20270101-marks-v110";
 
 // Release asset links used by the existing deployment check:
-// "/app.js?v=20270101-marks-v109"
-// "/styles.css?v=20270101-marks-v109"
+// "/app.js?v=20270101-marks-v110"
+// "/styles.css?v=20270101-marks-v110"
 
 self.addEventListener("install", event => {
   event.waitUntil(self.skipWaiting());
