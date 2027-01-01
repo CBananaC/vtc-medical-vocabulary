@@ -11353,94 +11353,15 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     renderGoalTab();
   };
 
-  function openGoalSetup(initial) {
-    pendingGoalValue = parseInt(initial, 10) || 5;
-
-    // Reuse the original modal, but make edit clicks reliable by resetting
-    // any stale hidden inline styles from cloud/offline guard patches.
-    let el = document.getElementById("goalSetupOverlay");
-    if (el) el.remove();
-
-    el = ensureGoalSetupOverlay();
-    el.style.display = "flex";
-    el.style.opacity = "";
-    el.style.pointerEvents = "";
-    el.style.visibility = "";
-    el.classList.add("show");
-
-    const label = document.getElementById("goalSetupValue");
-    const slider = document.getElementById("goalSetupSlider");
-    if (label) label.textContent = pendingGoalValue;
-    if (slider) slider.value = pendingGoalValue;
+  // Old timers and sync callbacks still call these local functions.
+  // Never display the compatibility wordsPerDay stub as a real goal.
+  function openGoalSetup() {
+    return window.__myOpenGoalSetup?.(1);
   }
   window.openGoalSetup = openGoalSetup;
 
-  // ---------- Main render ----------
   function renderGoalTab() {
-    // This legacy renderer is still reachable through IIFE-local timers and
-    // callbacks. Once the per-skill Goal V2 renderer exists, delegate to it so
-    // the retired single-goal UI can never repaint over the new design.
-    if (typeof window.__myRenderGoalTab === "function" && window.__myRenderGoalTab !== renderGoalTab) {
-      return window.__myRenderGoalTab();
-    }
-
-    const root = document.getElementById("goalRoot");
-    if (!root) return;
-
-    const goal = loadGoal();
-    // No goal yet → block with the goal-setup modal
-    if (!goal || !goal.wordsPerDay) {
-      root.innerHTML = `<div class="g-page"><div class="g-hero"><div class="g-title">Goal</div><button class="g-refresh-btn" type="button" onclick="refreshAppUi(event)" aria-label="Refresh app UI" title="Refresh app UI">↻</button></div></div>`;
-      openGoalSetup(5);
-      return;
-    }
-
-    const record = loadDailyRecord();
-    const today = todayKey();
-    const todayRec = record[today] || { newWordsMastered: [], goalMet: false };
-    const mastered = todayRec.newWordsMastered?.length || 0;
-    const target = goal.wordsPerDay;
-    const pctToday = Math.min(100, Math.round((mastered / target) * 100));
-    const streak = computeStreak();
-
-    // reset chart tab to Level on every render
-    progressChartTab = "level";
-
-    const calHtml = renderCalendarHtml();
-
-    root.innerHTML = `
-      <div class="g-page">
-        <div class="g-hero">
-          <div class="g-title">Goal</div>
-          <button class="g-refresh-btn" type="button" onclick="refreshAppUi(event)" aria-label="Refresh app UI" title="Refresh app UI">↻</button>
-        </div>
-
-        <div class="g-today-card">
-          <div class="g-today-left">
-            <div class="g-today-label">Today</div>
-            <div class="g-today-value">${mastered} <span class="u">/ ${target}</span></div>
-            <div class="g-today-sub">${todayRec.goalMet ? "🎯 Goal achieved!" : `${target - mastered} more to go`}</div>
-            <button class="g-edit-goal" onclick="openGoalSetup(${target})">Edit goal</button>
-          </div>
-          <div class="g-today-right">
-            <div class="g-streak-fire">🔥</div>
-            <div class="g-streak-n">${streak}</div>
-            <div class="g-streak-l">day streak</div>
-          </div>
-        </div>
-
-        <div class="g-today-bar">
-          <div class="g-today-bar-fill" style="width:${pctToday}%"></div>
-        </div>
-
-        ${calHtml}
-
-        ${renderProgressChart()}
-      </div>
-    `;
-
-    // Animate bars on next frame so they start from 0 and grow
-    requestAnimationFrame(() => animateProgressBars());
+    return window.__myRenderGoalTab?.();
   }
   window.renderGoalTab = renderGoalTab;
 
@@ -11633,6 +11554,11 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     }
     return _origCloseSheet?.();
   };
+
+  // Recover if a later optional startup hook throws before skill setup.
+  document.addEventListener("DOMContentLoaded", () => {
+    if (!window.__perSkillReady && !window.__myRenderGoalTab) setupPerSkillModel();
+  }, { once: true });
 
   // ---------- Render hook ----------
   // Replace the old renderHome with our render
@@ -21611,7 +21537,8 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
    session-detail per-skill rows, words-filter skill selector, migration, and
    retirement of needsReview. CSS injected at the bottom.
    ============================================================================ */
-(function setupPerSkillModel() {
+setupPerSkillModel();
+function setupPerSkillModel() {
   // Small unobtrusive console marker — no visible badge.
   try { console.log("%c[per-skill] module starting…", "color:#7C3AED;font-weight:bold"); } catch {}
 
@@ -26120,7 +26047,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   }
 
   window.__perSkillReady = true;
-})();
+}
 
 
 

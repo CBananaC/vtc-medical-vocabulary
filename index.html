@@ -15,7 +15,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-<link rel="stylesheet" href="/styles.css?v=20261230-online-v107">
+<link rel="stylesheet" href="/styles.css?v=20270101-tabs-v108">
 <script src="https://accounts.google.com/gsi/client" async></script>
 </head>
 <body>
@@ -54,6 +54,10 @@
     <!-- ===== HOME ===== -->
     <div class="page active" data-page="home">
       <div id="goalRoot"></div>
+    </div>
+
+    <div class="page" data-page="progress">
+      <div id="progressRoot"></div>
     </div>
 
     <!-- ===== WORDS ===== -->
@@ -102,7 +106,7 @@
     <div class="page" data-page="settings">
       <div class="practice-hero">
         <div class="practice-title display">Settings</div>
-        <div class="practice-sub">Backup, sync, and app options · App v107</div>
+        <div class="practice-sub">Backup, sync, and app options · App v108</div>
       </div>
       <div class="settings-list">
         <div class="settings-group-label" id="learningSettingsLabel">Learning options</div>
@@ -235,6 +239,7 @@
   <!-- ===== BOTTOM NAV ===== -->
   <nav class="navbar">
     <button class="navbtn active" data-nav="home" onclick="goto('home')"><span class="ico">🎯</span>Goal</button>
+    <button class="navbtn" data-nav="progress" onclick="goto('progress')"><span class="ico">📊</span>Progress</button>
     <button class="navbtn" data-nav="practice" onclick="goto('practice')"><span class="ico">🎮</span>Practice</button>
     <button class="navbtn" data-nav="words" onclick="goto('words')"><span class="ico">📚</span>Words</button>
     <button class="navbtn" data-nav="settings" onclick="goto('settings')"><span class="ico">⚙️</span>Settings</button>
@@ -535,7 +540,7 @@
 <script>
 (function(){
   "use strict";
-  const release = 107;
+  const release = 108;
   let lastUpdateCheck = 0;
   let probing = false;
 
@@ -582,6 +587,6 @@
   checkForUpdate();
 })();
 </script>
-<script src="/app.js?v=20261230-online-v107"></script>
+<script src="/app.js?v=20270101-tabs-v108"></script>
 </body>
 </html>
