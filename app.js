@@ -58,7 +58,7 @@ function isWordBookmarked(wordOrKey) {
   return !!key && bookmarkState[key]?.bookmarked === true;
 }
 
-function setWordBookmarked(wordOrKey, value) {
+async function setWordBookmarked(wordOrKey, value) {
   const raw = wordOrKey && typeof wordOrKey === "object"
     ? (wordOrKey.key || wordOrKey.word || "")
     : wordOrKey;
@@ -75,10 +75,12 @@ function setWordBookmarked(wordOrKey, value) {
   } catch (err) {
     console.warn("Bookmark local save failed:", err);
   }
+  if (!saved) saved = await saveOverflowMarks(buildWordMarks());
   if (!saved) {
+    if (bookmarkState[key]?.bookmarked !== bookmarked) return isWordBookmarked(key);
     if (previous) bookmarkState[key] = previous;
     else delete bookmarkState[key];
-    toast("Bookmark could not be saved. Check available storage.");
+    toast("Bookmark not saved. Both browser storage methods failed.");
     return isWordBookmarked(key);
   }
   try {
@@ -110,8 +112,9 @@ function paintWordBookmarkButton(button, bookmarked) {
 
 function bindWordBookmarkButton(button, wordOrKey) {
   if (!button) return;
-  button.onclick = () => {
-    paintWordBookmarkButton(button, setWordBookmarked(wordOrKey, !isWordBookmarked(wordOrKey)));
+  button.onclick = async () => {
+    await setWordBookmarked(wordOrKey, !isWordBookmarked(wordOrKey));
+    paintWordBookmarkButton(button, isWordBookmarked(wordOrKey));
   };
   paintWordBookmarkButton(button, isWordBookmarked(wordOrKey));
 }
@@ -575,8 +578,10 @@ window.addEventListener("storage", event => {
   if (event.key !== LS.BOOKMARKS && event.key !== LS.HIDDEN_TEST_WORDS) return;
   try {
     const raw = JSON.parse(localStorage.getItem(event.key) || "{}");
+    const previous = buildWordMarks();
     if (event.key === LS.BOOKMARKS) bookmarkState = normalizeBookmarkMap(raw);
     else { loadHiddenRecord(raw); renderHiddenTestWordsSettings(); }
+    applyWordMarks(previous, true);
     if (document.querySelector('.page.active[data-page="words"], .page.active[data-page="progress"]'))
       refreshVisiblePageAfterDataChange();
   } catch (error) { console.warn("Word preferences refresh failed", error); }
@@ -624,7 +629,59 @@ function mergeWordMarks(a, b) {
   return result;
 }
 
-function applyWordMarks(incoming) {
+// A full localStorage area need not exhaust IndexedDB. Store only word
+// preferences, never application assets, definitions or practice history.
+let markDatabase;
+function openMarkDatabase() {
+  if (!markDatabase) markDatabase = new Promise((resolve, reject) => {
+    const request = indexedDB.open("vtc-word-preferences", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("marks");
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Word storage blocked"));
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => { db.close(); markDatabase = null; };
+      resolve(db);
+    };
+  }).catch(err => { markDatabase = null; throw err; });
+  return markDatabase;
+}
+
+let overflowReady = Promise.resolve();
+async function readOverflowMarks() {
+  try {
+    const db = await openMarkDatabase();
+    const marks = await new Promise((resolve, reject) => {
+      const request = db.transaction("marks").objectStore("marks").get("records");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    if (marks) {
+      applyWordMarks(marks, true);
+      if (window.__vocabStartupRendered) refreshVisiblePageAfterDataChange();
+    }
+  } catch (err) { console.warn("Extra word storage unavailable", err); }
+}
+
+async function saveOverflowMarks(marks) {
+  try {
+    const db = await openMarkDatabase();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("marks", "readwrite");
+      const store = tx.objectStore("marks");
+      const read = store.get("records");
+      read.onsuccess = () => store.put(mergeWordMarks(read.result, marks), "records");
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    return true;
+  } catch (err) {
+    console.warn("Unable to save extra word preferences", err);
+    return false;
+  }
+}
+
+function applyWordMarks(incoming, fromStorage = false) {
   if (!incoming) return;
   const local = buildWordMarks();
   const marks = mergeWordMarks(local, incoming);
@@ -642,11 +699,16 @@ function applyWordMarks(incoming) {
       else row.scopes[scope] = { label:String(item.label || scope), hiddenAt:item.updatedAt };
     }
   }
-  const serialized = JSON.stringify(bookmarks);
-  if (!safeLocalSet(LS.BOOKMARKS, serialized) || localStorage.getItem(LS.BOOKMARKS) !== serialized)
-    throw new Error("Could not save synced bookmarks");
+  if (!fromStorage) {
+    const serialized = JSON.stringify(bookmarks);
+    const saved = safeLocalSet(LS.BOOKMARKS, serialized) && localStorage.getItem(LS.BOOKMARKS) === serialized;
+    if (!saveHiddenTestWords(active, removed) || !saved) {
+      saveOverflowMarks(marks).then(ok => {
+        if (!ok) toast("Synced words are in memory only. Export a backup before closing.");
+      });
+    }
+  }
   bookmarkState = bookmarks;
-  if (!saveHiddenTestWords(active, removed)) throw new Error("Could not save synced hidden words");
   hiddenTestWords = active;
   restoredScopes = removed;
   renderHiddenTestWordsSettings();
@@ -743,7 +805,7 @@ function renderHiddenTestWordsSettings() {
   });
 }
 
-function restoreWordToTests(wordKey, scopeId) {
+async function restoreWordToTests(wordKey, scopeId) {
   const key = hiddenWordKey(wordKey);
   const previous = hiddenTestWords[key];
   if (!previous) return false;
@@ -756,7 +818,7 @@ function restoreWordToTests(wordKey, scopeId) {
   else delete hiddenTestWords[key];
   const oldRemoved = restoredScopes[key];
   restoredScopes[key] = { ...oldRemoved, [scopeId]: nextMarkTime(previous.scopes[scopeId]?.hiddenAt || previous.hiddenAt) };
-  if (!saveHiddenTestWords()) {
+  if (!saveHiddenTestWords() && !(await saveOverflowMarks(buildWordMarks()))) {
     if (oldRemoved) restoredScopes[key] = oldRemoved;
     else delete restoredScopes[key];
     hiddenTestWords[key] = previous;
@@ -1292,6 +1354,7 @@ function ensureProgressRecords() {
    ============================================================ */
 async function bootstrap() {
   loadState();
+  overflowReady = readOverflowMarks();
   // Optional generated vocabulary must not hold the entire UI hostage.
   const generatedController = new AbortController();
   const generatedTimeout = setTimeout(() => generatedController.abort(), 3500);
@@ -1325,6 +1388,7 @@ async function bootstrap() {
     window.showVocabStartupError?.("Vocabulary could not be downloaded. Connect to the internet and try again.");
     return;
   }
+  await Promise.race([overflowReady, new Promise(resolve => setTimeout(resolve, 2000))]);
   ensureProgressRecords();
   saveAll();
   setView(viewMode, true);
@@ -2219,7 +2283,7 @@ function goto(page) {
 
 function setView(v, silent) {
   viewMode = v === "list" ? "list" : "grid";
-  localStorage.setItem(LS.VIEW, viewMode);
+  try { localStorage.setItem(LS.VIEW, viewMode); } catch {}
   const vGrid = $("vGrid"); if (vGrid) vGrid.classList.toggle("active", viewMode === "grid");
   const vList = $("vList"); if (vList) vList.classList.toggle("active", viewMode === "list");
   updateHeaderButtons();
@@ -3348,7 +3412,7 @@ function stopPracticeAudio() {
   [...inlineAudioPlayers].forEach(releaseInlineAudio);
 }
 
-function hideWordFromTests(wordOrKey, scope = null, inPractice = false, anchor = null) {
+async function hideWordFromTests(wordOrKey, scope = null, inPractice = false, anchor = null) {
   const key = hiddenWordKey(wordOrKey);
   if (!key) return false;
   const word = words.find(item => item.key === key)
@@ -3375,7 +3439,7 @@ function hideWordFromTests(wordOrKey, scope = null, inPractice = false, anchor =
     delete restoredScopes[key][scope.id];
     if (!Object.keys(restoredScopes[key]).length) delete restoredScopes[key];
   }
-  if (!saveHiddenTestWords()) {
+  if (!saveHiddenTestWords() && !(await saveOverflowMarks(buildWordMarks()))) {
     if (oldRemoved) restoredScopes[key] = oldRemoved;
     if (previous) hiddenTestWords[key] = previous;
     else delete hiddenTestWords[key];
@@ -3386,7 +3450,7 @@ function hideWordFromTests(wordOrKey, scope = null, inPractice = false, anchor =
   }
 
   window.cloudMarkChanged?.("hide-word");
-  if (g && Array.isArray(g.queue)) {
+  if (g && Array.isArray(g.queue) && practiceQuestionGuard(word, g)()) {
     // Preserve this word in a mixed pool if another eligible part still has it.
     const excluded = isWordHiddenFromTests(word, filter);
     if (excluded) {
@@ -26741,7 +26805,7 @@ function setupPerSkillModel() {
     }
     if (running) { queued = true; return Promise.resolve({ status:"queued", reason:reason }); }
     running = true;
-    return status().then(function(st){
+    return overflowReady.then(status).then(function(st){
       if (!st || !st.connected) {
         if (opts.redirect) { window.location.href = "/api/google/start"; }
         return { status:"not-connected", reason:reason };
