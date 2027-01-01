@@ -2174,6 +2174,7 @@ def _v6_upgrade(p) -> Dict[str, Any]:
         return {
             "schema": V6_SCHEMA,
             "meta": p.get("meta") if _v6_is_obj(p.get("meta")) else {"updatedAt": _sync_now_iso()},
+            "wordMarks": p.get("wordMarks") if _v6_is_obj(p.get("wordMarks")) else {},
             "knownMeaning": p.get("knownMeaning") if _v6_is_obj(p.get("knownMeaning")) else {},
             "knownSpelling": p.get("knownSpelling") if _v6_is_obj(p.get("knownSpelling")) else {},
             "progress": p.get("progress") if _v6_is_obj(p.get("progress")) else {},
@@ -2369,6 +2370,33 @@ def _v6_merge_prefs(a, b) -> Dict[str, Any]:
     }
 
 
+def _v6_merge_marks(a, b) -> Dict[str, Any]:
+    """One decision per word and scope. Retain removals against stale clients."""
+    result = {}
+    for source in (a, b):
+        if not isinstance(source, dict):
+            continue
+        for key, row in source.items():
+            if not isinstance(row, dict) or not isinstance(row.get("active"), bool):
+                continue
+            stamp = row.get("updatedAt")
+            if not isinstance(stamp, str):
+                continue
+            try:
+                pair = json.loads(key)
+            except (TypeError, ValueError):
+                continue
+            if not (isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str) and pair[0]):
+                continue
+            scope = pair[1]
+            if scope not in (None, "") and not (isinstance(scope, str) and scope.startswith("[")):
+                continue
+            old = result.get(key)
+            if not old or stamp > old["updatedAt"] or (stamp == old["updatedAt"] and not row["active"]):
+                result[key] = row
+    return result
+
+
 def _v6_merge(local_payload, remote_payload) -> Dict[str, Any]:
     L = _v6_upgrade(local_payload) or {}
     R = _v6_upgrade(remote_payload) or {}
@@ -2378,6 +2406,7 @@ def _v6_merge(local_payload, remote_payload) -> Dict[str, Any]:
     return {
         "schema": V6_SCHEMA,
         "meta": {"app": "IELTS Vocabulary Webapp", "source": "backend-merge-v6", "updatedAt": _sync_now_iso()},
+        "wordMarks": _v6_merge_marks(L.get("wordMarks"), R.get("wordMarks")),
         "knownMeaning": _v6_merge_known(L.get("knownMeaning"), R.get("knownMeaning")),
         "knownSpelling": _v6_merge_known(L.get("knownSpelling"), R.get("knownSpelling")),
         "progress": _v6_merge_progress(L.get("progress"), R.get("progress")),

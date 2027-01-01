@@ -15,7 +15,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-<link rel="stylesheet" href="/styles.css?v=20270101-tabs-v108">
+<link rel="stylesheet" href="/styles.css?v=20270101-marks-v109">
 <script src="https://accounts.google.com/gsi/client" async></script>
 </head>
 <body>
@@ -106,7 +106,7 @@
     <div class="page" data-page="settings">
       <div class="practice-hero">
         <div class="practice-title display">Settings</div>
-        <div class="practice-sub">Backup, sync, and app options · App v108</div>
+        <div class="practice-sub">Backup, sync, and app options · App v109</div>
       </div>
       <div class="settings-list">
         <div class="settings-group-label" id="learningSettingsLabel">Learning options</div>
@@ -135,7 +135,7 @@
 
         <div class="settings-group-label">Data</div>
         <div class="settings-group">
-          <div class="settings-row" onclick="exportBackup()"><div class="l">Export backup<div class="desc">Save progress & dictionary cache</div></div><div class="chev">›</div></div>
+          <div class="settings-row" onclick="exportBackup()"><div class="l">Export backup<div class="desc">Save progress, bookmarks and hidden words</div></div><div class="chev">›</div></div>
           <div class="settings-row" onclick="$('backupFile').click()"><div class="l">Import backup<div class="desc">Restore from a backup file</div></div><div class="chev">›</div></div>
           <div class="settings-row danger" onclick="resetProgress()"><div class="l">Reset progress<div class="desc">Clear stats and cache (keeps words)</div></div><div class="chev">›</div></div>
         </div>
@@ -540,7 +540,7 @@
 <script>
 (function(){
   "use strict";
-  const release = 108;
+  const release = 109;
   let lastUpdateCheck = 0;
   let probing = false;
 
@@ -587,6 +587,6 @@
   checkForUpdate();
 })();
 </script>
-<script src="/app.js?v=20270101-tabs-v108"></script>
+<script src="/app.js?v=20270101-marks-v109"></script>
 </body>
 </html>

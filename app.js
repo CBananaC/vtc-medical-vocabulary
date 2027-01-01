@@ -35,7 +35,7 @@ try {
 } catch {}
 
 function normalizeBookmarkMap(source) {
-  const out = {};
+  const out = Object.create(null);
   if (!source || typeof source !== "object" || Array.isArray(source)) return out;
   Object.keys(source).forEach(key => {
     // This runs before the later `normalizeKey` const is initialized on first load.
@@ -67,31 +67,34 @@ function setWordBookmarked(wordOrKey, value) {
   const bookmarked = !!value;
   if (isWordBookmarked(key) === bookmarked) return bookmarked;
   const previous = bookmarkState[key];
-  bookmarkState[key] = { bookmarked, updatedAt: new Date().toISOString() };
+  bookmarkState[key] = { bookmarked, updatedAt: nextMarkTime(previous?.updatedAt) };
   const serialized = JSON.stringify(bookmarkState);
   let saved = false;
   try {
-    localStorage.setItem(LS.BOOKMARKS, serialized);
-    saved = localStorage.getItem(LS.BOOKMARKS) === serialized;
+    saved = safeLocalSet(LS.BOOKMARKS, serialized) && localStorage.getItem(LS.BOOKMARKS) === serialized;
   } catch (err) {
     console.warn("Bookmark local save failed:", err);
   }
   if (!saved) {
     if (previous) bookmarkState[key] = previous;
     else delete bookmarkState[key];
+    toast("Bookmark could not be saved. Check available storage.");
     return isWordBookmarked(key);
   }
+  try {
+    window.cloudMarkChanged?.("bookmark");
+  } catch {}
   try {
     if (currentStatusFilter === "bookmarked") window.renderWords?.();
     else {
       document.querySelectorAll(".word-card-bookmark-btn").forEach(button => {
-        if (button.dataset.wordKey === key) paintWordBookmarkButton(button, bookmarked);
+        if (normalizeKey(button.dataset.wordKey) === key) paintWordBookmarkButton(button, bookmarked);
       });
-      window.renderFilterPanel?.();
+      if (filterPanelOpen) window.renderFilterPanel?.();
       window.updateHeaderButtons?.();
     }
   } catch {}
-  try { window.renderProgressTab?.(); } catch {}
+  if (document.querySelector('.page.active[data-page="progress"]')) window.renderProgressTab?.();
   return bookmarked;
 }
 
@@ -544,14 +547,109 @@ function normalizeHiddenTestWords(value) {
   return result;
 }
 
-function saveHiddenTestWords() {
-  const serialized = JSON.stringify(hiddenTestWords);
+// Keep restore timestamps in the same local write as the active scopes.
+// Only active scopes enter the quiz filters or Settings.
+let restoredScopes = Object.create(null);
+function loadHiddenRecord(raw) {
+  hiddenTestWords = normalizeHiddenTestWords(raw);
+  restoredScopes = Object.create(null);
+  for (const [key, row] of Object.entries(raw || {})) {
+    if (row?.restoredScopes) restoredScopes[key] = row.restoredScopes;
+  }
+}
+
+function saveHiddenTestWords(active = hiddenTestWords, removed = restoredScopes) {
+  const rows = Object.assign(Object.create(null), active);
+  for (const [key, scopes] of Object.entries(removed)) {
+    rows[key] = { ...(rows[key] || { scopes: {} }), restoredScopes: scopes };
+  }
+  const serialized = JSON.stringify(rows);
   try {
     return safeLocalSet(LS.HIDDEN_TEST_WORDS, serialized)
       && localStorage.getItem(LS.HIDDEN_TEST_WORDS) === serialized;
-  } catch {
-    return false;
+  } catch { return false; }
+}
+
+// Keep open tabs in step without re-saving or echoing storage events.
+window.addEventListener("storage", event => {
+  if (event.key !== LS.BOOKMARKS && event.key !== LS.HIDDEN_TEST_WORDS) return;
+  try {
+    const raw = JSON.parse(localStorage.getItem(event.key) || "{}");
+    if (event.key === LS.BOOKMARKS) bookmarkState = normalizeBookmarkMap(raw);
+    else { loadHiddenRecord(raw); renderHiddenTestWordsSettings(); }
+    if (document.querySelector('.page.active[data-page="words"], .page.active[data-page="progress"]'))
+      refreshVisiblePageAfterDataChange();
+  } catch (error) { console.warn("Word preferences refresh failed", error); }
+});
+
+function nextMarkTime(previous) {
+  return new Date(Math.max(Date.now(), (Date.parse(previous) || 0) + 1)).toISOString();
+}
+
+// null scope denotes a bookmark, "" a legacy global entry, and a path
+// identifies one part. Retain negative changes for devices returning later.
+function buildWordMarks() {
+  const marks = Object.create(null);
+  for (const [key, item] of Object.entries(bookmarkState)) {
+    marks[JSON.stringify([key, null])] = { active: item.bookmarked, updatedAt: item.updatedAt };
   }
+  for (const [key, row] of Object.entries(hiddenTestWords)) {
+    if (row.legacy) marks[JSON.stringify([key, ""])] = { active:true, updatedAt:row.hiddenAt || "", term:row.term };
+    for (const [id, scope] of Object.entries(row.scopes)) {
+      marks[JSON.stringify([key, id])] = { active:true, updatedAt:scope.hiddenAt, term:row.term, label:scope.label };
+    }
+  }
+  for (const [key, scopes] of Object.entries(restoredScopes)) {
+    for (const [id, updatedAt] of Object.entries(scopes)) {
+      marks[JSON.stringify([key, id])] = { active:false, updatedAt };
+    }
+  }
+  return marks;
+}
+
+function mergeWordMarks(a, b) {
+  const result = Object.create(null);
+  for (const source of [a,b]) {
+    for (const [id, row] of Object.entries(source || {})) {
+      if (typeof row?.active !== "boolean" || typeof row.updatedAt !== "string") continue;
+      let pair;
+      try { pair = JSON.parse(id); } catch { continue; }
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || !pair[0]) continue;
+      const scope = pair[1];
+      if (scope !== null && scope !== "" && !(typeof scope === "string" && scope.startsWith("["))) continue;
+      const old = result[id];
+      if (!old || row.updatedAt > old.updatedAt || (row.updatedAt === old.updatedAt && !row.active)) result[id] = row;
+    }
+  }
+  return result;
+}
+
+function applyWordMarks(incoming) {
+  if (!incoming) return;
+  const local = buildWordMarks();
+  const marks = mergeWordMarks(local, incoming);
+  if (Object.keys(marks).every(id => local[id]?.updatedAt === marks[id].updatedAt && local[id]?.active === marks[id].active)) return;
+  const bookmarks = Object.create(null), active = Object.create(null), removed = Object.create(null);
+  for (const [id, item] of Object.entries(marks)) {
+    const [key, scope] = JSON.parse(id);
+    if (scope === null) {
+      bookmarks[key] = { bookmarked:item.active, updatedAt:item.updatedAt };
+    } else if (!item.active) {
+      (removed[key] ||= Object.create(null))[scope] = item.updatedAt;
+    } else {
+      const row = active[key] ||= { term:String(item.term || key), scopes:Object.create(null), legacy:false };
+      if (scope === "") { row.legacy = true; row.hiddenAt = item.updatedAt; }
+      else row.scopes[scope] = { label:String(item.label || scope), hiddenAt:item.updatedAt };
+    }
+  }
+  const serialized = JSON.stringify(bookmarks);
+  if (!safeLocalSet(LS.BOOKMARKS, serialized) || localStorage.getItem(LS.BOOKMARKS) !== serialized)
+    throw new Error("Could not save synced bookmarks");
+  bookmarkState = bookmarks;
+  if (!saveHiddenTestWords(active, removed)) throw new Error("Could not save synced hidden words");
+  hiddenTestWords = active;
+  restoredScopes = removed;
+  renderHiddenTestWordsSettings();
 }
 
 function hiddenTestScope(path) {
@@ -656,11 +754,16 @@ function restoreWordToTests(wordKey, scopeId) {
   else return false;
   if (legacy || Object.keys(scopes).length) hiddenTestWords[key] = { ...previous, scopes, legacy };
   else delete hiddenTestWords[key];
+  const oldRemoved = restoredScopes[key];
+  restoredScopes[key] = { ...oldRemoved, [scopeId]: nextMarkTime(previous.scopes[scopeId]?.hiddenAt || previous.hiddenAt) };
   if (!saveHiddenTestWords()) {
+    if (oldRemoved) restoredScopes[key] = oldRemoved;
+    else delete restoredScopes[key];
     hiddenTestWords[key] = previous;
     toast("Could not save this change");
     return false;
   }
+  window.cloudMarkChanged?.("show-word");
   updateWordTestVisibilityButtons(key);
   renderHiddenTestWordsSettings();
   toast(scopeId ? "Word restored to this part" : "Previous global hide dismissed");
@@ -834,7 +937,7 @@ function loadState() {
   try { known = JSON.parse(localStorage.getItem(LS.KNOWN) || "{}"); } catch { known = {}; }
   try { collapsedSections = JSON.parse(localStorage.getItem(LS.COLLAPSED) || "{}"); } catch { collapsedSections = {}; }
   try { needsReview = JSON.parse(localStorage.getItem(LS.REVIEW) || "{}"); } catch { needsReview = {}; }
-  try { hiddenTestWords = normalizeHiddenTestWords(JSON.parse(localStorage.getItem(LS.HIDDEN_TEST_WORDS) || "{}")); } catch { hiddenTestWords = {}; }
+  try { loadHiddenRecord(JSON.parse(localStorage.getItem(LS.HIDDEN_TEST_WORDS) || "{}")); } catch { hiddenTestWords = {}; }
   // Default Words view should be the column/list layout selected by the
   // header layout button. Users can still toggle to card grid during a session.
   viewMode = "list";
@@ -3263,10 +3366,17 @@ function hideWordFromTests(wordOrKey, scope = null, inPractice = false, anchor =
   const previous = hiddenTestWords[key];
   hiddenTestWords[key] = {
     term: String(word.word || previous?.term || key),
-    scopes: { ...previous?.scopes, [scope.id]: { label: scope.label, hiddenAt: new Date().toISOString() } },
+    scopes: { ...previous?.scopes, [scope.id]: { label: scope.label, hiddenAt: nextMarkTime(restoredScopes[key]?.[scope.id]) } },
     legacy: previous?.legacy === true
   };
+  const oldRemoved = restoredScopes[key];
+  if (oldRemoved) {
+    restoredScopes[key] = { ...oldRemoved };
+    delete restoredScopes[key][scope.id];
+    if (!Object.keys(restoredScopes[key]).length) delete restoredScopes[key];
+  }
   if (!saveHiddenTestWords()) {
+    if (oldRemoved) restoredScopes[key] = oldRemoved;
     if (previous) hiddenTestWords[key] = previous;
     else delete hiddenTestWords[key];
     const message = "Could not save this hide. Try again.";
@@ -3275,6 +3385,7 @@ function hideWordFromTests(wordOrKey, scope = null, inPractice = false, anchor =
     return false;
   }
 
+  window.cloudMarkChanged?.("hide-word");
   if (g && Array.isArray(g.queue)) {
     // Preserve this word in a mixed pool if another eligible part still has it.
     const excluded = isWordHiddenFromTests(word, filter);
@@ -4753,7 +4864,10 @@ function exportBackup() {
 async function importBackupFile(file) {
   try {
     const data = JSON.parse(await file.text());
-    applyLeanBackupPayload(data);
+    if (data?.schema === "ielts-vocab-sync-v6") {
+      if (!window.cleanSyncV6.apply(data)) throw new Error("Invalid backup");
+      setTimeout(() => window.cleanSyncV6.schedule("backup-import"), 0);
+    } else applyLeanBackupPayload(data);
     toast("Backup imported");
   } catch (e) { toast("Import failed: " + e.message); }
 }
@@ -5615,7 +5729,7 @@ function finalBindWordCardOpenAndSwipe() {
   let sx = 0, sy = 0, activeCard = null, swiped = false, locked = false;
 
   body.addEventListener("click", (e) => {
-    if (swiped) {
+    if (swiped && !e.target.closest(".word-card-actions button")) {
       e.preventDefault();
       e.stopPropagation();
       swiped = false;
@@ -5646,7 +5760,8 @@ function finalBindWordCardOpenAndSwipe() {
   }, true);
 
   body.addEventListener("touchstart", (e) => {
-    if (viewMode !== "grid" || e.target.closest("button")) return;
+    if (e.target.closest("button")) { activeCard = null; swiped = false; return; }
+    if (viewMode !== "grid") return;
     activeCard = finalCardFromTarget(e.target);
     if (!activeCard || !e.touches[0]) return;
     sx = e.touches[0].clientX;
@@ -26149,6 +26264,7 @@ function setupPerSkillModel() {
     return {
       schema: SCHEMA,
       meta: { app: "IELTS Vocabulary Webapp", source: source || "manual", exportedAt: now, updatedAt: lsGet(K.DATA_UPDATED) || now },
+      wordMarks: buildWordMarks(),
       knownMeaning: knownMeaning,
       knownSpelling: knownSpelling,
       progress: filterMeaningfulProgress(prog),   // match what saveAll persists, so sync doesn't see phantom diffs
@@ -26179,6 +26295,7 @@ function setupPerSkillModel() {
       return {
         schema: SCHEMA,
         meta: isObj(p.meta) ? p.meta : { updatedAt: nowIso() },
+        wordMarks: p.wordMarks,
         knownMeaning: isObj(p.knownMeaning) ? p.knownMeaning : {},
         knownSpelling: isObj(p.knownSpelling) ? p.knownSpelling : {},
         progress: isObj(p.progress) ? p.progress : {},
@@ -26351,6 +26468,7 @@ function setupPerSkillModel() {
       schema: SCHEMA,
       meta: { app: "IELTS Vocabulary Webapp", source: "merge", updatedAt: nowIso(),
               mergedFrom: [ (L.meta&&L.meta.source)||"", (R.meta&&R.meta.source)||"" ] },
+      wordMarks: mergeWordMarks(L.wordMarks, R.wordMarks),
       knownMeaning: mergeKnown(L.knownMeaning, R.knownMeaning),
       knownSpelling: mergeKnown(L.knownSpelling, R.knownSpelling),
       progress: mergeProgress(L.progress, R.progress),
@@ -26380,6 +26498,7 @@ function setupPerSkillModel() {
     }
     window.__v6Applying = true;
     try {
+      applyWordMarks(p.wordMarks);
       var km = {}, ks = {}, mts = {}, sts = {};
       Object.keys(p.knownMeaning||{}).forEach(function(k){ km[k]=true; mts[k]=p.knownMeaning[k]; });
       Object.keys(p.knownSpelling||{}).forEach(function(k){ ks[k]=true; sts[k]=p.knownSpelling[k]; });
@@ -26522,6 +26641,7 @@ function setupPerSkillModel() {
       return JSON.stringify({
         km: Object.keys(p.knownMeaning||{}).sort(),
         ks: Object.keys(p.knownSpelling||{}).sort(),
+        marks: Object.keys(p.wordMarks || {}).sort().map(id => [id, p.wordMarks[id].active, p.wordMarks[id].updatedAt]),
         pr: progSig(p.progress),
         // legacyKnown is a derived mirror of (meaning∩spelling) known; excluded so
         // its union doesn't make a local-only change look like a download.
