@@ -259,90 +259,6 @@ async function loadBundledVocabularyLists() {
   if (window.__spellingRepeatChoicesV1) return;
   window.__spellingRepeatChoicesV1 = true;
 
-  function answerMatches(w, value) {
-    if (typeof spellingAnswerMatches === "function") return spellingAnswerMatches(w, value);
-    const normalize = typeof normalizeSpelling === "function"
-      ? normalizeSpelling
-      : v => String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
-    return normalize(value) === normalize(w?.word || "");
-  }
-
-  function correctAnswerFor(w) {
-    return typeof window.spellingFullFormFor === "function"
-      ? window.spellingFullFormFor(w)
-      : String(w?.word || "");
-  }
-
-  function applySuccessfulRepeatCooldown(g, w, cooldownUntil) {
-    if (window.game !== g || g.spellingRepeatWordKey !== w?.key
-      || Number(g.pendingSpellingRepeats || 0) <= 0) return;
-
-    const input = document.getElementById("spellInput");
-    const check = document.getElementById("checkSpellBtn");
-    if (!input || !check) return;
-
-    const remaining = Math.max(0, Number(cooldownUntil) - Date.now());
-    if (remaining <= 0) return;
-
-    const token = Number(g.spellingRepeatCooldownToken || 0) + 1;
-    g.spellingRepeatCooldownToken = token;
-    g.spellingRepeatCooldownUntil = Number(cooldownUntil);
-    const inputStyle = getComputedStyle(input);
-    const lockedValue = input.value;
-    const blockCooldownInput = event => {
-      if (event.cancelable) event.preventDefault();
-    };
-    const restoreLockedValue = () => {
-      if (Date.now() < Number(g.spellingRepeatCooldownUntil || 0)) input.value = lockedValue;
-    };
-    input.style.setProperty("--spelling-repeat-cooldown-color", inputStyle.backgroundColor || "white");
-    input.style.setProperty("--spelling-repeat-cooldown-border", inputStyle.borderColor || "transparent");
-    input.style.setProperty("--spelling-repeat-cooldown-duration", `${remaining}ms`);
-    input.classList.add("is-repeat-cooling");
-    input.setAttribute("aria-disabled", "true");
-    input.addEventListener("beforeinput", blockCooldownInput, true);
-    input.addEventListener("paste", blockCooldownInput, true);
-    input.addEventListener("drop", blockCooldownInput, true);
-    input.addEventListener("input", restoreLockedValue, true);
-    check.disabled = true;
-
-    const status = document.createElement("div");
-    status.className = "spelling-repeat-cooldown";
-    status.setAttribute("role", "status");
-    status.textContent = "Wait 1 second before the next reattempt.";
-    status.style.cssText = "margin-top:8px;text-align:center;color:var(--muted);font-size:13px;font-weight:700";
-    input.closest(".game-spell")?.appendChild(status);
-
-    window.setTimeout(() => {
-      if (window.game !== g || g.spellingRepeatCooldownToken !== token
-        || g.spellingRepeatWordKey !== w.key || Number(g.pendingSpellingRepeats || 0) <= 0
-        || !document.contains(input) || !document.contains(check)) return;
-      g.spellingRepeatCooldownUntil = 0;
-      check.disabled = false;
-      input.removeEventListener("beforeinput", blockCooldownInput, true);
-      input.removeEventListener("paste", blockCooldownInput, true);
-      input.removeEventListener("drop", blockCooldownInput, true);
-      input.removeEventListener("input", restoreLockedValue, true);
-      input.removeAttribute("aria-disabled");
-      input.classList.remove("is-repeat-cooling");
-      input.style.removeProperty("--spelling-repeat-cooldown-color");
-      input.style.removeProperty("--spelling-repeat-cooldown-border");
-      input.style.removeProperty("--spelling-repeat-cooldown-duration");
-      status.remove();
-      if (document.activeElement === input) input.focus();
-    }, remaining);
-  }
-
-  function renderSameSpellingQuestion(w, cooldownUntil) {
-    if (typeof window.renderSpellV2 === "function") {
-      const rendered = window.renderSpellV2(w);
-      if (Number(cooldownUntil) > 0) {
-        const g = window.game;
-        Promise.resolve(rendered).then(() => applySuccessfulRepeatCooldown(g, w, cooldownUntil));
-      }
-    }
-  }
-
   function beginImmediateSpellingRepeats(word, count) {
     const g = window.game;
     if (!g || g.mode !== "spelling" || !word?.key || !practiceQuestionGuard(word, g)()) return;
@@ -353,89 +269,10 @@ async function loadBundledVocabularyLists() {
     g.pendingSpellingRepeats = repeats;
     g.spellingRepeatWordKey = current.key;
     if (typeof window.closeEasyAnswerOverlay === "function") window.closeEasyAnswerOverlay();
-    renderSameSpellingQuestion(current);
+    window.renderSpellV2(current);
   }
 
   window.beginImmediateSpellingRepeats = beginImmediateSpellingRepeats;
-
-  function handleImmediateSpellingRepeat(w) {
-    const g = window.game;
-    const inp = document.getElementById("spellInput");
-    if (!g || !w || !inp || inp.disabled) return true;
-    if (Date.now() < Number(g.spellingRepeatCooldownUntil || 0)) return true;
-
-    const ok = answerMatches(w, inp.value);
-    const submitted = inp.value;
-    if (typeof window.handleAnswer === "function") window.handleAnswer(w, ok);
-
-    inp.classList.add(ok ? "correct" : "wrong");
-    inp.disabled = true;
-    document.getElementById("checkSpellBtn")?.remove();
-    document.getElementById("spellHintBtn")?.remove();
-    if (typeof window.renderGameTopbar === "function") window.renderGameTopbar();
-
-    if (!ok) {
-      if (typeof window.openLearningAnswerOverlay === "function") {
-        window.openLearningAnswerOverlay({
-          word: w,
-          repeatWord: w,
-          isWrong: true,
-          spellingComparison: true,
-          wrongAnswer: submitted,
-          correctAnswer: correctAnswerFor(w),
-          onSkip: () => skipCurrentPracticeWord()
-        });
-      }
-      return true;
-    }
-
-    g.pendingSpellingRepeats = Math.max(0, Number(g.pendingSpellingRepeats || 0) - 1);
-    if (g.pendingSpellingRepeats > 0) {
-      reviewCorrectSpelling(w, () => renderSameSpellingQuestion(w, 0));
-      return true;
-    }
-
-    g.spellingRepeatWordKey = null;
-    if (g.spellTillRemember && g.currentSpellOccurrenceHadWrong
-      && typeof window.scheduleSpellTillRememberReview === "function") {
-      window.scheduleSpellTillRememberReview(g, w);
-    }
-    reviewCorrectSpelling(w);
-    return true;
-  }
-
-  window.handleImmediateSpellingRepeat = handleImmediateSpellingRepeat;
-
-  function installAnswerWrapper() {
-    const current = window.answerSpellV2;
-    if (typeof current !== "function") return false;
-    if (current.__spellingRepeatChoicesWrapped) return true;
-
-    const wrapped = function(w) {
-      const g = window.game;
-      if (g && g.mode === "spelling" && g.repeatWrongSpelling
-        && Number(g.pendingSpellingRepeats || 0) > 0
-        && g.spellingRepeatWordKey === w?.key) {
-        return handleImmediateSpellingRepeat(w);
-      }
-      return current.apply(this, arguments);
-    };
-
-    wrapped.__spellingRepeatChoicesWrapped = true;
-    if (current.__learningStep2AnswerWrapped) wrapped.__learningStep2AnswerWrapped = true;
-    if (current.__easyWrapped) wrapped.__easyWrapped = true;
-    if (current.__spellTillRememberWrapped) wrapped.__spellTillRememberWrapped = true;
-    window.answerSpellV2 = wrapped;
-    return true;
-  }
-
-  if (!installAnswerWrapper()) {
-    let tries = 0;
-    const timer = setInterval(() => {
-      tries++;
-      if (installAnswerWrapper() || tries > 40) clearInterval(timer);
-    }, 200);
-  }
 
   console.log("[Practice] Immediate spelling repeat choices installed (1 / 3 / 5).");
 })();
@@ -4418,19 +4255,6 @@ function addSpellingAnswerEditor(container, word, onChange) {
   container.appendChild(editor);
 }
 
-// The review owns advancement. Neither audio completion nor an automatic
-// respell should take the learner away before they have read the answer.
-function reviewCorrectSpelling(word, proceed = () => window.nextQuestionV2()) {
-  const isCurrent = practiceQuestionGuard(word);
-  if (!isCurrent()) return;
-  return window.openLearningAnswerOverlay({
-    word, isWrong: false, spellingReview: true, autoPlayAudio: true,
-    correctAnswer: window.spellingFullFormFor?.(word) || word.word,
-    onContinue: () => { if (isCurrent()) proceed(); },
-    onSkip: () => skipCurrentPracticeWord(word.key)
-  });
-}
-
 function spellingAnswerMatches(w, answer) {
   const actual = normalizeSpelling(answer);
   if (!actual) return false;
@@ -8350,28 +8174,95 @@ setTimeout(() => {
     $("spellInput").addEventListener("keydown", e => { if (e.key === "Enter") window.answerSpellV2(w); });
   }
 
+  // All spelling modes use the same review inside the active game. Prepare
+  // working controls before replacing the question, independent of overlays.
   function answerSpellV2(w) {
-    const inp = $("spellInput");
-    if (!inp || inp.disabled || !practiceQuestionGuard(w)()) return;
-    const ans = inp.value;
-    const ok = spellingAnswerMatches(w, ans);
-
-    handleAnswer(w, ok);
-
-    if (ok) inp.classList.add("correct"); else inp.classList.add("wrong");
-    inp.disabled = true;
-
-    $("checkSpellBtn")?.remove();
-    $("spellHintBtn")?.remove();
-
-    renderGameTopbar();
-
-    if (ok) return reviewCorrectSpelling(w);
-    return window.openLearningAnswerOverlay({
-      word: w, isWrong: true, spellingComparison: true, wrongAnswer: ans,
-      correctAnswer: window.spellingFullFormFor?.(w) || w.word,
-      onContinue: nextQuestionV2
+    const g = window.game;
+    const input = $("spellInput");
+    const body = $("gameBody");
+    const current = practiceQuestionGuard(w, g);
+    if (!input || input.disabled || !body || !current()) return;
+    const submitted = input.value;
+    const ok = spellingAnswerMatches(w, submitted);
+    const answer = window.spellingFullFormFor?.(w) || w.word;
+    const repeating = g.repeatWrongSpelling && g.pendingSpellingRepeats > 0 &&
+      g.spellingRepeatWordKey === w.key;
+    const chooseCount = !ok && g.repeatWrongSpelling;
+    const retry = (!ok && g.spellTillRemember) || (ok && repeating && g.pendingSpellingRepeats > 1);
+    const review = document.createElement("section");
+    review.id = "spellingReview";
+    review.style.cssText = "flex:none;min-width:0;padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))";
+    review.innerHTML = `
+      <div class="em-header ${ok ? 'correct' : 'wrong'}" style="border-radius:16px">
+        <div class="em-header-text" role="status" style="min-width:0;overflow-wrap:anywhere">
+          ${ok ? "✓ Correct!" : "✗ The correct answer was"}<br><b></b>
+        </div>
+        <button type="button" class="em-audio" aria-label="Play pronunciation">🔊</button>
+      </div>
+      <div class="em-overlay-actions" style="margin:14px 0">
+        ${chooseCount ? `<div style="font-weight:700;text-align:center">How many times would you like to retry?</div>
+          <div class="em-repeat-choice-row">${[1,3,5].map(n =>
+            `<button type="button" class="em-continue-btn em-repeat-choice-btn" data-repeat-count="${n}">${n}</button>`).join("")}</div>`
+          : `<button type="button" class="em-continue-btn" data-proceed>${retry ? "Try again" : "Continue ›"}</button>`}
+      </div>
+      <div class="spell-comparison"></div>
+      <div class="em-def-list"></div>
+      <div class="em-overlay-actions">
+        <button type="button" class="em-bookmark-btn">☆ Bookmark</button>
+        <button type="button" class="em-skip-btn">Skip this word</button>
+      </div>`;
+    const heading = review.querySelector("b");
+    heading.textContent = answer;
+    const open = () => current() && review.isConnected;
+    review.querySelectorAll(".em-continue-btn").forEach(button => {
+      button.onclick = () => {
+        if (!open()) return;
+        stopPracticeAudio();
+        body.scrollTop = 0;
+        if (chooseCount) window.beginImmediateSpellingRepeats(w, Number(button.dataset.repeatCount));
+        else if (retry) window.renderSpellV2(w);
+        else nextQuestionV2();
+      };
     });
+    const skip = review.querySelector(".em-skip-btn");
+    skip.onclick = () => { if (open()) skipCurrentPracticeWord(w.key); };
+    const audio = review.querySelector(".em-audio");
+    audio.onclick = () => practicePlayPronunciation(w.key, audio);
+    body.replaceChildren(review);
+    body.scrollTop = 0;
+    // Record once, before decrementing repeats, for the mastery calculation.
+    try { window.handleAnswer(w, ok); }
+    catch (error) {
+      console.error("Spelling record failed", error);
+      toast("This attempt may not have been saved.");
+    }
+    if (ok && repeating) {
+      g.pendingSpellingRepeats--;
+      if (!g.pendingSpellingRepeats) {
+        g.spellingRepeatWordKey = null;
+        if (g.spellTillRemember && g.currentSpellOccurrenceHadWrong) scheduleSpellTillRememberReview(g, w);
+      }
+    }
+    renderGameTopbar();
+    if (!open()) return;
+    bindWordBookmarkButton(review.querySelector(".em-bookmark-btn"), w);
+    addHideTestWordButtonBelow(skip, w);
+    const definitions = review.querySelector(".em-def-list");
+    definitions.textContent = w.vtc?.english_definition || "";
+    if (window.spellingReviewDefinitions) {
+      window.spellingReviewDefinitions(w).then(html => {
+        if (open()) definitions.innerHTML = html;
+      }).catch(() => {});
+    }
+    function showAnswer(value) {
+      heading.textContent = value;
+      if (!ok && window.renderSpellingComparisonHtml) {
+        review.querySelector(".spell-comparison").innerHTML = window.renderSpellingComparisonHtml(submitted, value);
+      }
+    }
+    showAnswer(answer);
+    addSpellingAnswerEditor(review, w, showAnswer);
+    if (!g.audioMuted) practicePlayPronunciation(w.key, audio);
   }
 
   function nextQuestionV2() {
@@ -11034,45 +10925,6 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       }
     };
     window.answerMCV2.__easyWrapped = true;
-  }
-
-  // ---- Wrap answerSpellV2 ----
-  const _origAnswerSpell = window.answerSpellV2;
-  if (typeof _origAnswerSpell === "function" && !_origAnswerSpell.__easyWrapped) {
-    window.answerSpellV2 = function(w) {
-      if (!window.easyMode) return _origAnswerSpell.apply(this, arguments);
-
-      const inp = document.getElementById("spellInput");
-      if (!inp) return;
-      const ans = inp.value;
-      const ok = (typeof normalizeSpelling === "function")
-        ? normalizeSpelling(ans) === normalizeSpelling(w.word)
-        : (ans || "").trim().toLowerCase() === (w.word || "").trim().toLowerCase();
-
-      if (typeof handleAnswer === "function") handleAnswer(w, ok);
-
-      inp.classList.add(ok ? "correct" : "wrong");
-      inp.disabled = true;
-      const chk = document.getElementById("checkSpellBtn"); if (chk) chk.remove();
-      const hnt = document.getElementById("spellHintBtn"); if (hnt) hnt.remove();
-      if (typeof renderGameTopbar === "function") renderGameTopbar();
-
-      if (ok) {
-        const body = document.getElementById("gameBody");
-        const result = document.createElement("div");
-        result.style.cssText = "margin-top:12px;text-align:center;color:#3F6212;font-weight:700";
-        result.textContent = "✓ Correct!";
-        body.appendChild(result);
-        renderEasyCorrectInlineActions(w);
-      } else {
-        window.openEasyAnswerOverlay({
-          word: w,
-          isWrong: true,
-          onContinue: () => nextQuestionV2()
-        });
-      }
-    };
-    window.answerSpellV2.__easyWrapped = true;
   }
 
   // ---- Inline action row for correct answers in Easy Mode ----
@@ -16287,6 +16139,9 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
     }).join("");
   }
 
+  window.spellingReviewDefinitions = async word =>
+    renderLearningDefinitionsHtml(await collectLearningDefinitions(word));
+
   // ---------- Full-screen teaching overlay ----------
   function ensureLearningOverlay() {
     let el = document.getElementById("easyAnswerOverlay");
@@ -16593,7 +16448,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
   // ---------- Answer handlers: default overlay/actions for all users ----------
   function installAnswerWrappers() {
     const mc = window.answerMCV2;
-    const sp = window.answerSpellV2;
+
 
     if (typeof mc === "function" && !mc.__learningStep2AnswerWrapped) {
       window.answerMCV2 = function(picked, correctKey, w) {
@@ -16640,46 +16495,7 @@ window.__reloadExactSuggestedCombinedVocabulary = async function() {
       window.answerMCV2.__learningStep2AnswerWrapped = true;
     }
 
-    if (typeof sp === "function" && !sp.__learningStep2AnswerWrapped) {
-      window.answerSpellV2 = function(w) {
-        const inp = document.getElementById("spellInput");
-        if (!inp || inp.disabled || !practiceQuestionGuard(w)()) return;
-
-        const ans = inp.value;
-        const ok = spellingAnswerMatches(w, ans);
-
-        if (typeof handleAnswer === "function") handleAnswer(w, ok);
-
-        inp.classList.add(ok ? "correct" : "wrong");
-        inp.disabled = true;
-
-        document.getElementById("checkSpellBtn")?.remove();
-        document.getElementById("spellHintBtn")?.remove();
-
-        if (typeof renderGameTopbar === "function") renderGameTopbar();
-
-        if (ok) {
-          reviewCorrectSpelling(w);
-        } else {
-          window.openLearningAnswerOverlay({
-            word: w,
-            isWrong: true,
-            repeatWord: w,
-            spellingComparison: true,
-            wrongAnswer: ans,
-            correctAnswer: typeof window.spellingFullFormFor === "function" ? window.spellingFullFormFor(w) : w.word,
-            onContinue: () => {
-              if (typeof nextQuestionV2 === "function") nextQuestionV2();
-              else if (typeof nextQuestion === "function") nextQuestion();
-            },
-            onSkip: () => skipCurrentPracticeWord()
-          });
-        }
-      };
-      window.answerSpellV2.__learningStep2AnswerWrapped = true;
-    }
-
-    return !!(window.answerMCV2?.__learningStep2AnswerWrapped && window.answerSpellV2?.__learningStep2AnswerWrapped);
+    return !!window.answerMCV2?.__learningStep2AnswerWrapped;
   }
 
   // ---------- Settings changes should refresh relevant open views ----------
@@ -27350,7 +27166,7 @@ function setupPerSkillModel() {
       return;
     }
 
-    if (clickVisible("#learningContinueBtn, #emContinueBtn, .em-correct-actions .em-action-btn.primary")) {
+    if (clickVisible("#spellingReview [data-proceed], #learningContinueBtn, #emContinueBtn, .em-correct-actions .em-action-btn.primary")) {
       ev.preventDefault();
       ev.stopPropagation();
       ev.stopImmediatePropagation();
@@ -27361,108 +27177,6 @@ function setupPerSkillModel() {
 
   console.log("[Practice] hardware keyboard controls installed.");
 })();
-
-
-/* ============================================================
-   SPELL TILL REMEMBER v1
-   - Optional spelling-session mode selected inside the Spelling card
-   - Wrong spelling opens the compulsory answer/teaching panel and keeps the
-     same question active until the learner submits the correct spelling
-   - A corrected word receives one randomized later review; a wrong review
-     repeats the same correction-and-review cycle
-   ============================================================ */
-(function(){
-  "use strict";
-  if (window.__spellTillRememberV1) return;
-  window.__spellTillRememberV1 = true;
-
-  function normalizedAnswer(value) {
-    if (typeof normalizeSpelling === "function") return normalizeSpelling(value);
-    return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
-  }
-
-  function answerSpellTillRemember(w) {
-    const g = window.game;
-    const inp = document.getElementById("spellInput");
-    if (!g || !w || !inp || inp.disabled || !practiceQuestionGuard(w, g)()) return;
-
-    if (g.repeatWrongSpelling && Number(g.pendingSpellingRepeats || 0) > 0
-      && g.spellingRepeatWordKey === w.key
-      && typeof window.handleImmediateSpellingRepeat === "function") {
-      return window.handleImmediateSpellingRepeat(w);
-    }
-
-    const ok = typeof spellingAnswerMatches === "function"
-      ? spellingAnswerMatches(w, inp.value)
-      : normalizedAnswer(inp.value) === normalizedAnswer(w.word);
-    const correctAnswer = typeof window.spellingFullFormFor === "function"
-      ? window.spellingFullFormFor(w)
-      : w.word;
-    if (typeof window.handleAnswer === "function") window.handleAnswer(w, ok);
-
-    inp.classList.add(ok ? "correct" : "wrong");
-    inp.disabled = true;
-    document.getElementById("checkSpellBtn")?.remove();
-    document.getElementById("spellHintBtn")?.remove();
-    if (typeof window.renderGameTopbar === "function") window.renderGameTopbar();
-
-    if (!ok) {
-      // The teaching overlay is intentionally compulsory. Its Continue
-      // action re-renders this same queue position, so the learner cannot
-      // advance until this word is correct.
-      if (typeof window.openLearningAnswerOverlay === "function") {
-        window.openLearningAnswerOverlay({
-          word: w,
-          isWrong: true,
-          spellingComparison: true,
-          wrongAnswer: inp.value,
-          correctAnswer,
-          onContinue: () => {
-            if (window.game !== g || !g.spellTillRemember) return;
-            if (typeof window.renderSpellV2 === "function") window.renderSpellV2(w);
-          },
-          onSkip: () => skipCurrentPracticeWord()
-        });
-      }
-      return;
-    }
-
-    reviewCorrectSpelling(w);
-  }
-
-  function install() {
-    const current = window.answerSpellV2;
-    if (typeof current !== "function") return false;
-    if (current.__spellTillRememberWrapped) return true;
-
-    const wrapped = function(w) {
-      const g = window.game;
-      if (!g || g.mode !== "spelling" || !g.spellTillRemember) {
-        return current.apply(this, arguments);
-      }
-      return answerSpellTillRemember(w);
-    };
-
-    // Preserve the guards used by the existing answer wrappers, so their
-    // retry timers do not replace this spelling-mode handler.
-    wrapped.__spellTillRememberWrapped = true;
-    if (current.__learningStep2AnswerWrapped) wrapped.__learningStep2AnswerWrapped = true;
-    if (current.__easyWrapped) wrapped.__easyWrapped = true;
-    window.answerSpellV2 = wrapped;
-    return true;
-  }
-
-  if (!install()) {
-    let tries = 0;
-    const timer = setInterval(() => {
-      tries++;
-      if (install() || tries > 40) clearInterval(timer);
-    }, 200);
-  }
-
-  console.log("[Practice] Spell till know mode installed (default on; user-toggleable).");
-})();
-
 
 
 /* ============================================================
